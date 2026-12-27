@@ -1,0 +1,35 @@
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from openrag.api.app import create_app
+from openrag.core.config import OpenRAGConfig, SourceConfig
+from openrag.core.models import SourceType
+
+
+def client(docs_dir: Path) -> TestClient:
+    cfg = OpenRAGConfig(
+        sources=[
+            SourceConfig(type=SourceType.FILES, name="docs", options={"path": str(docs_dir)}),
+            SourceConfig(type=SourceType.JIRA, name="jira"),
+        ]
+    )
+    return TestClient(create_app(cfg))
+
+
+def test_health(docs_dir: Path) -> None:
+    assert client(docs_dir).get("/v1/health").json()["status"] == "ok"
+
+
+def test_sync_then_search(docs_dir: Path) -> None:
+    c = client(docs_dir)
+    assert c.post("/v1/sources/docs/sync").json()["documents"] == 2
+    hits = c.post("/v1/search", json={"query": "exponential backoff"}).json()
+    assert hits[0]["chunk"]["metadata"]["breadcrumb"] == "payments.md › Payments › Retry policy"
+
+
+def test_unknown_and_unimplemented(docs_dir: Path) -> None:
+    c = client(docs_dir)
+    assert c.post("/v1/sources/nope/sync").status_code == 404
+    assert c.post("/v1/sources/jira/sync").status_code == 501
+    assert c.post("/v1/query", json={"question": "hi"}).status_code == 501

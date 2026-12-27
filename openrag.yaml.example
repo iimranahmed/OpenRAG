@@ -1,0 +1,54 @@
+# Copy to openrag.yaml and adjust. ${VAR} values are read from the environment.
+llm:
+  provider: anthropic
+  model: claude-sonnet-5-5
+  temperature: 0.1
+
+embeddings:
+  provider: openai
+  model: text-embedding-3-large
+  batch_size: 128
+
+reranker:
+  provider: local
+  model: bge-reranker-v2-m3
+
+vector_store:
+  type: pgvector
+  url: ${VECTOR_STORE_URL}
+
+keyword_store:
+  type: opensearch
+  url: ${OPENSEARCH_URL}
+
+graph_store:
+  enabled: false
+  type: neo4j
+  url: ${NEO4J_URL}
+
+retrieval:
+  top_k: 50
+  rerank_top_k: 8
+  fusion: rrf
+  query_expansion: [rewrite]
+
+sources:
+  - type: files
+    name: local-docs
+    options:
+      path: ./docs
+      include: ["**/*.md", "**/*.txt"]
+
+  # - type: git
+  #   name: my-service
+  #   options:
+  #     path: ~/code/my-service
+  #     include: ["**/*.py", "**/*.md"]
+
+  # - type: jira
+  #   name: payments-jira
+  #   options:
+  #     url: https://your-domain.atlassian.net
+  #     projects: [PAY]
+  #   auth: { type: api_token, secret_ref: JIRA_TOKEN }
+  #   sync: { mode: incremental, schedule: "*/15 * * * *" }

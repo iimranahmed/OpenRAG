@@ -1,0 +1,95 @@
+"""HTTP API.
+
+Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers and the
+index is in memory. Real SSO and persistent stores replace these in Phase 2.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from openrag import __version__
+from openrag.chunking import TextChunker
+from openrag.connectors import build_connector
+from openrag.core.config import OpenRAGConfig, load_config
+from openrag.core.models import Principal, ScoredChunk
+from openrag.indexing import InMemoryKeywordStore
+from openrag.worker.pipeline import SyncResult, ingest
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1)
+    top_k: int = Field(default=10, ge=1, le=100)
+
+
+class QueryRequest(BaseModel):
+    question: str = Field(min_length=1)
+    sources: list[str] | None = None
+    stream: bool = False
+
+
+class SourceInfo(BaseModel):
+    name: str
+    type: str
+    cursor: str | None = None
+
+
+def principal(
+    x_openrag_user: Annotated[str, Header()] = "anonymous",
+    x_openrag_groups: Annotated[str, Header()] = "",
+) -> Principal:
+    groups = {g.strip() for g in x_openrag_groups.split(",") if g.strip()}
+    return Principal(user_id=x_openrag_user, groups=groups)
+
+
+def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
+    app = FastAPI(title="OpenRAG", version=__version__)
+    app.state.config = config or load_config()
+    app.state.store = InMemoryKeywordStore()
+    app.state.cursors = {}
+
+    def cfg(request: Request) -> OpenRAGConfig:
+        return request.app.state.config  # type: ignore[no-any-return]
+
+    @app.get("/v1/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/v1/sources")
+    async def list_sources(request: Request) -> list[SourceInfo]:
+        return [
+            SourceInfo(name=s.name, type=s.type, cursor=request.app.state.cursors.get(s.name))
+            for s in cfg(request).sources
+        ]
+
+    @app.post("/v1/sources/{name}/sync")
+    async def sync_source(name: str, request: Request, full: bool = False) -> SyncResult:
+        source = next((s for s in cfg(request).sources if s.name == name), None)
+        if source is None:
+            raise HTTPException(404, f"Unknown source '{name}'")
+        try:
+            connector = build_connector(source)
+            since = None if full else request.app.state.cursors.get(name)
+            result = await ingest(connector, TextChunker(), [request.app.state.store], since)
+        except NotImplementedError as exc:
+            raise HTTPException(501, str(exc)) from exc
+        request.app.state.cursors[name] = result.cursor
+        return result
+
+    @app.post("/v1/search")
+    async def search(
+        body: SearchRequest, request: Request, who: Annotated[Principal, Depends(principal)]
+    ) -> list[ScoredChunk]:
+        return await request.app.state.store.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
+
+    @app.post("/v1/query")
+    async def query(body: QueryRequest) -> None:
+        raise HTTPException(501, "Answer generation is not implemented yet; use /v1/search")
+
+    return app
+
+
+app = create_app()

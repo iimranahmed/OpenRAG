@@ -1,0 +1,98 @@
+"""Source-agnostic domain model shared by every pipeline stage."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field, computed_field
+
+
+class SourceType(StrEnum):
+    FILES = "files"
+    GIT = "git"
+    GITHUB = "github"
+    GITLAB = "gitlab"
+    JIRA = "jira"
+    CONFLUENCE = "confluence"
+    NOTION = "notion"
+    DATABASE = "database"
+    WEB = "web"
+    CUSTOM = "custom"
+
+
+class Principal(BaseModel):
+    """The identity a query runs as."""
+
+    user_id: str
+    groups: set[str] = Field(default_factory=set)
+
+
+class ACL(BaseModel):
+    """Access rules mirrored from the source system."""
+
+    public: bool = False
+    users: set[str] = Field(default_factory=set)
+    groups: set[str] = Field(default_factory=set)
+
+    def allows(self, principal: Principal) -> bool:
+        return (
+            self.public or principal.user_id in self.users or bool(self.groups & principal.groups)
+        )
+
+
+class Document(BaseModel):
+    """A normalized unit of content from a source (file, issue, page, table...)."""
+
+    id: str
+    source: SourceType
+    source_name: str
+    title: str
+    content: str
+    url: str | None = None
+    mime_type: str = "text/plain"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    acl: ACL = Field(default_factory=ACL)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def content_hash(self) -> str:
+        """Stable hash used to skip re-processing unchanged content."""
+        return hashlib.sha256(self.content.encode("utf-8")).hexdigest()
+
+
+class Chunk(BaseModel):
+    """A retrievable piece of a document, carrying its document's ACL."""
+
+    id: str
+    document_id: str
+    content: str
+    position: int
+    parent_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    acl: ACL = Field(default_factory=ACL)
+    embedding: list[float] | None = None
+    entities: list[str] = Field(default_factory=list)
+
+
+class ScoredChunk(BaseModel):
+    chunk: Chunk
+    score: float
+    retriever: str
+
+
+class Citation(BaseModel):
+    id: int
+    document_id: str
+    title: str
+    source: SourceType
+    url: str | None = None
+
+
+class Answer(BaseModel):
+    answer: str
+    citations: list[Citation] = Field(default_factory=list)
+    latency_ms: int = 0

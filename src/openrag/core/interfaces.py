@@ -1,0 +1,53 @@
+"""Extension points. Every backend (store, model, connector) implements one of these."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from typing import Protocol, runtime_checkable
+
+from openrag.core.models import Chunk, Document, Principal, ScoredChunk
+
+
+@runtime_checkable
+class Connector(Protocol):
+    """Pulls documents out of a source system."""
+
+    name: str
+
+    def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
+        """Yield documents changed since the given sync cursor (all if None)."""
+        ...
+
+    def cursor(self) -> str | None:
+        """Cursor to persist after a successful sync, for incremental runs."""
+        ...
+
+
+class Chunker(Protocol):
+    def chunk(self, document: Document) -> list[Chunk]: ...
+
+
+class Embedder(Protocol):
+    dimensions: int
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+
+class ChunkStore(Protocol):
+    """A searchable index (vector or keyword) of chunks."""
+
+    async def upsert(self, chunks: Sequence[Chunk]) -> None: ...
+
+    async def delete_document(self, document_id: str) -> None: ...
+
+    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]: ...
+
+
+class Reranker(Protocol):
+    async def rerank(
+        self, query: str, chunks: Sequence[ScoredChunk], top_k: int
+    ) -> list[ScoredChunk]: ...
+
+
+class LLM(Protocol):
+    async def complete(self, system: str, prompt: str) -> str: ...

@@ -1,0 +1,499 @@
+# OpenRAG
+
+**A next-generation Retrieval-Augmented Generation platform that unifies your organization's knowledge — code, tickets, documents, wikis and databases — into one permission-aware, continuously synced, queryable brain.**
+
+> **Status:** 🚧 Early design / pre-alpha. This README describes the target architecture and scope. APIs and components are subject to change.
+
+---
+
+## Table of Contents
+
+- [Why OpenRAG?](#why-openrag)
+- [Key Features](#key-features)
+- [Supported Sources](#supported-sources)
+- [Architecture](#architecture)
+- [How It Works](#how-it-works)
+  - [Ingestion Pipeline](#1-ingestion-pipeline)
+  - [Source-Aware Chunking](#2-source-aware-chunking)
+  - [Indexing](#3-indexing)
+  - [Retrieval](#4-retrieval)
+  - [Generation](#5-generation)
+- [Security & Permissions](#security--permissions)
+- [Getting Started](#getting-started)
+- [Configuration](#configuration)
+- [API Overview](#api-overview)
+- [Evaluation & Observability](#evaluation--observability)
+- [Project Structure](#project-structure)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+---
+
+## Why OpenRAG?
+
+Most RAG systems are built for a single document type: they chunk PDFs into fixed-size pieces, embed them, and run a vector search. Real enterprise knowledge doesn't look like that:
+
+- **Code** has structure — functions, classes, call graphs, and commit history.
+- **Jira tickets** have relationships — epics, links, assignees, status transitions and comments.
+- **Confluence pages** have hierarchy, macros, tables and attachments.
+- **Databases** hold structured facts best answered with a query, not a similarity search.
+- **Permissions** differ for every source, and an answer must never leak content a user can't see.
+
+OpenRAG treats each source on its own terms, then joins them in a single retrieval layer so a question like:
+
+> *"Why was the retry logic in the payments service changed last quarter, and which customers were affected?"*
+
+can be answered by combining a **git commit**, the **Jira ticket** it references, the **Confluence post-mortem**, and a **SQL query** against the incidents database — with citations to each.
+
+---
+
+## Key Features
+
+| Capability | Description |
+|---|---|
+| 🔌 **Pluggable connectors** | First-class connectors for code, Jira, Confluence, PDFs, office docs, databases and more, with an SDK for writing your own. |
+| 🔄 **Incremental sync** | Webhooks + change-data-capture keep the index fresh; only changed content is re-processed. |
+| 🧩 **Source-aware chunking** | AST-based chunking for code, section-based for docs, thread-based for tickets, schema-aware for databases. |
+| 🔍 **Hybrid retrieval** | Dense vectors + sparse/BM25 + metadata filters, fused and reranked. |
+| 🕸️ **Knowledge graph** | Entities and relationships (services, people, tickets, tables) extracted across sources for multi-hop reasoning. |
+| 🗃️ **Text-to-SQL / structured QA** | Questions about structured data are answered by generating and safely executing read-only queries. |
+| 🤖 **Agentic RAG** | A planner decomposes complex questions, routes sub-queries to the right retrievers/tools, and self-checks answers. |
+| 🔐 **Permission-aware** | Source ACLs are mirrored and enforced at query time — users only retrieve what they can already access. |
+| 📎 **Grounded citations** | Every answer links back to the exact file/line, ticket, page section or query that supports it. |
+| 🧠 **Model-agnostic** | Plug in any LLM or embedding provider — hosted APIs or self-hosted models. |
+| 📊 **Built-in evaluation** | Retrieval and answer-quality metrics, golden datasets and regression tracking. |
+| 🏢 **Multi-tenant** | Workspaces, quotas and isolated indexes for teams or customers. |
+
+---
+
+## Supported Sources
+
+| Category | Sources | Notes |
+|---|---|---|
+| **Codebases** | GitHub, GitLab, Bitbucket, local Git repos | AST parsing (Tree-sitter), symbol graph, commits, PRs & review comments |
+| **Issue tracking** | Jira, Linear, GitHub Issues | Issues, comments, links, epics, sprints, custom fields |
+| **Wikis** | Confluence, Notion, SharePoint, GitBook | Page hierarchy, tables, attachments, page-level permissions |
+| **Documents** | PDF, DOCX, PPTX, XLSX, Markdown, HTML, TXT | Layout-aware parsing, OCR for scanned docs, table & image extraction |
+| **Databases** | PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, BigQuery, MongoDB | Schema introspection, text-to-SQL, optional row-level sampling for semantic search |
+| **Cloud storage** | Google Drive, OneDrive, S3, Azure Blob, GCS | File-type detection and routing to the right parser |
+| **Communication** | Slack, Microsoft Teams, Email | Threads, channels, attachments *(planned)* |
+| **APIs & Web** | REST/OpenAPI, websites, sitemaps | Crawling with rate limiting and robots.txt support |
+| **Custom** | Connector SDK | Implement a small interface to add any source |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        A1[Git Repos]
+        A2[Jira]
+        A3[Confluence]
+        A4[PDF / Docs]
+        A5[Databases]
+        A6[Cloud Storage]
+    end
+
+    subgraph Ingestion["Ingestion Layer"]
+        C[Connectors] --> Q[(Event Queue)]
+        Q --> P[Parsers & Extractors]
+        P --> CH[Source-Aware Chunkers]
+        CH --> EN[Enrichment<br/>metadata · entities · summaries]
+        EN --> EM[Embedding Workers]
+    end
+
+    subgraph Storage["Knowledge Layer"]
+        V[(Vector Index)]
+        K[(Keyword Index)]
+        G[(Knowledge Graph)]
+        M[(Metadata & ACL Store)]
+        O[(Object Store<br/>raw docs)]
+    end
+
+    subgraph Query["Query Layer"]
+        API[API Gateway] --> AU[AuthN / AuthZ]
+        AU --> PL[Query Planner / Agent]
+        PL --> HR[Hybrid Retriever]
+        PL --> SQL[Text-to-SQL Engine]
+        PL --> GR[Graph Retriever]
+        HR --> RR[Reranker]
+        GR --> RR
+        SQL --> SY
+        RR --> SY[Answer Synthesizer<br/>+ Citations]
+    end
+
+    Sources --> C
+    EM --> V & K
+    EN --> G & M
+    P --> O
+    HR --> V & K & M
+    GR --> G
+    SQL --> A5
+    SY --> LLM[[LLM Provider]]
+    SY --> UI[Web UI · Chat · Slack Bot · IDE · REST/SDK]
+```
+
+### Core components
+
+| Component | Responsibility | Default implementation (swappable) |
+|---|---|---|
+| **API Gateway** | REST / streaming API, auth, rate limits | FastAPI |
+| **Connector workers** | Pull/push data from sources, track cursors | Python workers |
+| **Event queue** | Decouple ingestion stages, retries, backpressure | Redis Streams / Kafka |
+| **Vector index** | Dense similarity search | pgvector / Qdrant / Weaviate / Milvus |
+| **Keyword index** | BM25 / sparse search | OpenSearch / Elasticsearch / Tantivy |
+| **Knowledge graph** | Entities & relationships | Neo4j / PostgreSQL (Apache AGE) |
+| **Metadata & ACL store** | Documents, chunks, sync state, permissions | PostgreSQL |
+| **Object store** | Raw and parsed artifacts | S3 / MinIO / local disk |
+| **LLM gateway** | Unified access to chat, embedding & rerank models | Provider adapters |
+| **Web UI** | Chat, source management, admin, evaluation | React / Next.js |
+
+---
+
+## How It Works
+
+### 1. Ingestion Pipeline
+
+1. **Connect** – A connector authenticates (OAuth, API token, service account) and enumerates content.
+2. **Sync** – Full sync on first run; afterwards incremental sync via webhooks, CDC, or cursor-based polling.
+3. **Parse** – Content is normalized into a common `Document` model with structure (sections, tables, code symbols) preserved.
+4. **Chunk** – A source-specific chunker splits content along natural boundaries.
+5. **Enrich** – Metadata, entities, keywords, and optional LLM-generated summaries/questions are attached to each chunk.
+6. **Embed & index** – Chunks are embedded and written to the vector, keyword and graph stores along with their ACLs.
+7. **Tombstone** – Deleted or permission-revoked content is removed from every index.
+
+All stages are idempotent and content-hashed, so re-runs only process what changed.
+
+### 2. Source-Aware Chunking
+
+| Source | Strategy |
+|---|---|
+| Code | Tree-sitter AST → function/class-level chunks, with file path, imports, signatures and docstrings as context. Symbol references feed the knowledge graph. |
+| Jira / Issues | One parent chunk per issue (summary, description, fields) + comment-thread chunks; links become graph edges. |
+| Confluence / Wikis | Heading-based sections that keep their breadcrumb (`Space › Page › Section`); tables kept intact. |
+| PDF / Office | Layout-aware parsing (headers, columns, tables, figures); OCR fallback; semantic splitting with overlap. |
+| Databases | Schema docs (tables, columns, types, FKs, comments) for text-to-SQL; optional sampled rows for semantic lookup. |
+
+Each chunk keeps a **parent pointer**, enabling *small-to-big* retrieval: match on a precise chunk, then expand to its surrounding context.
+
+### 3. Indexing
+
+Every chunk is stored with:
+
+```json
+{
+  "chunk_id": "chk_8f2a...",
+  "document_id": "doc_jira_PAY-1423",
+  "source": "jira",
+  "content": "...",
+  "embedding": [/* dense vector */],
+  "sparse": {/* BM25 / SPLADE terms */},
+  "metadata": {
+    "project": "PAY",
+    "type": "bug",
+    "status": "Done",
+    "updated_at": "2026-09-14T10:22:00Z",
+    "url": "https://jira.example.com/browse/PAY-1423"
+  },
+  "acl": { "groups": ["eng-payments"], "users": [], "public": false },
+  "parent_id": "doc_jira_PAY-1423#root",
+  "entities": ["payments-service", "RetryPolicy"]
+}
+```
+
+### 4. Retrieval
+
+1. **Query understanding** – intent classification, query rewriting, HyDE / multi-query expansion, filter extraction (e.g. *"last quarter"* → date range).
+2. **Routing** – the planner chooses retrievers: semantic search, keyword search, graph traversal, text-to-SQL, or a combination.
+3. **Hybrid search** – dense + sparse results merged with Reciprocal Rank Fusion, pre-filtered by the user's ACLs.
+4. **Reranking** – cross-encoder reranker selects the most relevant passages.
+5. **Context assembly** – deduplication, parent expansion and token-budgeted packing.
+
+### 5. Generation
+
+- Answers are synthesized **only** from retrieved context, with inline citations (`[1]`, `[2]`, …) linking to the source.
+- A **groundedness check** flags or regenerates claims not supported by the context.
+- Streaming responses, follow-up conversations and configurable answer styles (concise, detailed, code-focused).
+
+---
+
+## Security & Permissions
+
+Security is a core design goal, not an add-on.
+
+- **ACL mirroring** – Source permissions (Jira project roles, Confluence space/page restrictions, repo access, Drive sharing) are synced and stored with each chunk.
+- **Query-time enforcement** – Retrieval is pre-filtered by the requesting user's identity and groups; content they cannot see is never sent to the LLM.
+- **Identity mapping** – SSO (OIDC / SAML) identities are mapped to source-system accounts.
+- **Read-only database access** – Text-to-SQL runs with read-only credentials, statement allow-lists, row limits and timeouts.
+- **Secrets management** – Connector credentials are encrypted at rest and can be loaded from Vault / cloud secret managers.
+- **PII handling** – Optional PII detection and redaction during ingestion.
+- **Audit logging** – Every query, retrieved chunk and answer is logged for compliance.
+- **Data residency** – Fully self-hostable, including with local embedding and LLM models.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- Docker & Docker Compose
+- Python 3.11+
+- Node.js 20+ (for the web UI)
+- API key for an LLM/embedding provider, **or** a locally hosted model
+
+### Quick start (local development)
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/<your-org>/OpenRAG.git
+cd OpenRAG
+
+# 2. Install into a virtualenv (creates .venv)
+make install
+
+# 3. Configure
+cp .env.example .env
+cp openrag.yaml.example openrag.yaml   # edit sources and providers
+
+# 4. Run the checks
+make test lint typecheck
+
+# 5. Start the API (http://localhost:8000/docs)
+make api
+```
+
+### Try it
+
+```bash
+# Index a local folder in memory and run a keyword search over it
+.venv/bin/openrag search "retry policy" --path ./docs
+
+# Through the API: sync a source from openrag.yaml, then search it
+curl -X POST localhost:8000/v1/sources/local-docs/sync
+curl -X POST localhost:8000/v1/search -H 'Content-Type: application/json' \
+     -H 'X-OpenRAG-User: alice' -H 'X-OpenRAG-Groups: eng' \
+     -d '{"query": "retry policy"}'
+```
+
+### Full stack (Docker)
+
+```bash
+make up          # Postgres+pgvector, OpenSearch, Redis, MinIO, API
+docker compose -f deploy/docker-compose.yml --profile graph up -d   # + Neo4j
+```
+
+### What works today
+
+| Area | Status |
+|---|---|
+| Domain model (`Document`, `Chunk`, `ACL`), config loader with `${ENV}` expansion | ✅ |
+| Connectors: local files, local Git repo (tracked files) with incremental sync | ✅ |
+| Connectors: Jira, Confluence, databases | 🚧 stubs (return HTTP 501) |
+| Heading-aware text chunking with breadcrumbs | ✅ |
+| ACL-filtered BM25 search (in-memory dev store), Reciprocal Rank Fusion | ✅ |
+| API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
+| Vector search, reranking, answer generation (`/v1/query`), SSO | 🚧 planned |
+
+> In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
+> headers and the index lives in memory. **Do not expose this to untrusted networks.**
+
+---
+
+## Configuration
+
+OpenRAG is configured via environment variables and a `openrag.yaml` file.
+
+```yaml
+llm:
+  provider: anthropic            # anthropic | openai | azure | bedrock | ollama | vllm
+  model: claude-sonnet-5-5
+  temperature: 0.1
+
+embeddings:
+  provider: openai               # or local: bge, e5, nomic, ...
+  model: text-embedding-3-large
+  batch_size: 128
+
+reranker:
+  provider: local
+  model: bge-reranker-v2-m3
+
+vector_store:
+  type: pgvector                 # pgvector | qdrant | weaviate | milvus
+  url: ${VECTOR_STORE_URL}
+
+keyword_store:
+  type: opensearch
+  url: ${OPENSEARCH_URL}
+
+graph_store:
+  enabled: true
+  type: neo4j
+  url: ${NEO4J_URL}
+
+retrieval:
+  top_k: 50
+  rerank_top_k: 8
+  fusion: rrf
+  query_expansion: [rewrite, hyde]
+
+sources:
+  - type: jira
+    name: payments-jira
+    url: https://your-domain.atlassian.net
+    auth: { type: api_token, secret_ref: JIRA_TOKEN }
+    projects: [PAY, CORE]
+    sync: { mode: incremental, schedule: "*/15 * * * *" }
+
+  - type: github
+    name: platform-repos
+    org: your-org
+    repos: ["payments-*", "core-api"]
+    include: ["**/*.py", "**/*.ts", "**/*.md"]
+    auth: { type: github_app, secret_ref: GITHUB_APP_KEY }
+
+  - type: postgres
+    name: analytics-db
+    dsn_ref: ANALYTICS_DB_RO_DSN
+    mode: text_to_sql
+    schemas: [public, reporting]
+```
+
+---
+
+## API Overview
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/v1/query` | Ask a question; returns answer + citations (supports streaming) |
+| `POST` | `/v1/search` | Retrieval only; returns ranked chunks |
+| `GET` | `/v1/sources` | List configured sources and sync status |
+| `POST` | `/v1/sources` | Register a new source |
+| `POST` | `/v1/sources/{id}/sync` | Trigger a sync |
+| `DELETE` | `/v1/sources/{id}` | Remove a source and its indexed data |
+| `GET` | `/v1/documents/{id}` | Fetch a document and its chunks |
+| `POST` | `/v1/feedback` | Submit answer feedback (👍 / 👎, corrections) |
+| `GET` | `/v1/health` | Health check |
+
+**Example request**
+
+```bash
+curl -X POST http://localhost:8000/v1/query \
+  -H "Authorization: Bearer $OPENRAG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "question": "Why did we change the payment retry policy?",
+        "sources": ["payments-jira", "platform-repos", "eng-wiki"],
+        "stream": false
+      }'
+```
+
+**Example response**
+
+```json
+{
+  "answer": "The retry policy was changed from fixed to exponential backoff after duplicate charges were observed during a gateway outage [1]. The change was implemented in RetryPolicy.java [2] and documented in the incident post-mortem [3].",
+  "citations": [
+    { "id": 1, "source": "jira",       "title": "PAY-1423: Duplicate charges on gateway timeout", "url": "..." },
+    { "id": 2, "source": "github",     "title": "payments-service/src/.../RetryPolicy.java#L40-L88", "url": "..." },
+    { "id": 3, "source": "confluence", "title": "Post-mortem: Gateway outage Sept 2026", "url": "..." }
+  ],
+  "latency_ms": 1840
+}
+```
+
+SDKs for **Python** and **TypeScript** are planned.
+
+---
+
+## Evaluation & Observability
+
+- **Retrieval metrics** – Recall@k, MRR, nDCG against golden question sets.
+- **Answer metrics** – faithfulness/groundedness, answer relevance, citation accuracy (LLM-as-judge + human review).
+- **Regression suite** – run evals in CI whenever chunking, embedding or prompt settings change.
+- **Tracing** – OpenTelemetry traces for every stage (rewrite → retrieve → rerank → generate).
+- **Dashboards** – sync health, index size, latency, token cost and user feedback.
+
+---
+
+## Project Structure
+
+```text
+OpenRAG/
+├── src/openrag/
+│   ├── core/                # Document model, interfaces (Protocols), config
+│   ├── connectors/          # files, git, jira, confluence, database + registry
+│   ├── parsers/             # PDF, Office, HTML, code (Tree-sitter)
+│   ├── chunking/            # Source-aware chunkers
+│   ├── indexing/            # Vector, keyword & graph stores
+│   ├── retrieval/           # Hybrid search, fusion, reranking, graph, text-to-SQL
+│   ├── generation/          # Prompting, synthesis, citations, groundedness
+│   ├── security/            # AuthN/Z, ACL sync, PII redaction
+│   ├── eval/                # Evaluation harness
+│   ├── worker/              # Ingestion pipeline & sync jobs
+│   ├── api/                 # FastAPI service
+│   └── cli.py               # `openrag` command
+├── web/                     # Web UI (Next.js, planned)
+├── tests/
+├── deploy/
+│   ├── docker-compose.yml
+│   └── Dockerfile
+├── docs/
+├── .github/workflows/ci.yml
+├── openrag.yaml.example
+├── .env.example
+├── Makefile
+└── pyproject.toml
+```
+
+---
+
+## Roadmap
+
+### Phase 1 — Foundation (MVP)
+- [ ] Core document model & connector SDK
+- [ ] Connectors: local files (PDF, DOCX, Markdown), Git repositories
+- [ ] Hybrid retrieval (pgvector + BM25) with reranking
+- [ ] Answer generation with citations
+- [ ] REST API, CLI, Docker Compose deployment
+
+### Phase 2 — Enterprise Sources
+- [ ] Jira & Confluence connectors with ACL sync
+- [ ] GitHub / GitLab (PRs, issues, review comments)
+- [ ] Incremental sync via webhooks
+- [ ] SSO (OIDC/SAML) & permission-aware retrieval
+- [ ] Web UI: chat, source management
+
+### Phase 3 — Intelligence
+- [ ] Knowledge graph extraction & graph retrieval
+- [ ] Text-to-SQL for relational databases & warehouses
+- [ ] Agentic query planner with multi-hop reasoning
+- [ ] Evaluation harness & dashboards
+
+### Phase 4 — Scale & Ecosystem
+- [ ] Multi-tenancy & quotas
+- [ ] Kubernetes Helm chart & horizontal scaling
+- [ ] Slack / Teams bot, IDE extension, MCP server
+- [ ] Python & TypeScript SDKs
+- [ ] Connector marketplace
+
+---
+
+## Contributing
+
+Contributions are welcome! To get started:
+
+1. Fork the repository and create a feature branch: `git checkout -b feature/my-connector`
+2. Follow the coding standards and add tests for your changes.
+3. Run the checks: `make test lint typecheck`
+4. Open a pull request describing the change and its motivation.
+
+New connectors are a great first contribution — see [`docs/connectors/writing-a-connector.md`](docs/connectors/writing-a-connector.md).
+
+---
+
+## License
+
+License to be decided (e.g. Apache 2.0 or MIT). Add a `LICENSE` file before the first public release.
