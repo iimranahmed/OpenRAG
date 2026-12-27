@@ -6,10 +6,14 @@ Vector search (``search``) and keyword search (``search_keyword``, or the
 Permissions are enforced in the SQL WHERE clause, so rows the caller cannot see are never
 returned.
 
-Startup (``open()``) only runs fast, metadata-only DDL with a short lock timeout. Slow
-work on existing data (filling in `tsv` for older rows, building the full-text index) runs
-in the background afterwards, without blocking reads or writes; until it finishes, older
-rows are simply not found by keyword search.
+`tsv` is computed by a BEFORE INSERT OR UPDATE trigger, so it is always in step with
+`content` and `metadata` whichever code version writes the row (e.g. an older instance
+during a rolling upgrade).
+
+Startup (``open()``) takes no table lock on an up-to-date table and only fast DDL with a
+short lock timeout otherwise. Slow work on existing data (filling in `tsv` for older rows,
+building the full-text index) runs in the background afterwards, without blocking reads
+or writes; until it finishes, older rows are simply not found by keyword search.
 
 Requires the `postgres` extra: pip install "openrag[postgres]".
 """
@@ -71,11 +75,23 @@ _TSQUERY_LEXEME = (
 )
 
 # Heading breadcrumb weighted above body text. {metadata} and {content} are columns
-# (backfill) or query parameters (upsert).
+# (backfill) or the trigger's NEW row.
 _TSV_EXPR = (
     "setweight(to_tsvector({cfg}::regconfig, coalesce(({metadata})->>'breadcrumb', '')), 'A')"
     " || setweight(to_tsvector({cfg}::regconfig, {content}), 'B')"
 )
+
+# Keeps tsv in step with content/metadata on every write, from any code version.
+_TSV_TRIGGER = """
+CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+    NEW.tsv := {expr};
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER {trg} BEFORE INSERT OR UPDATE ON {table}
+    FOR EACH ROW EXECUTE FUNCTION {fn}();
+"""
 
 # The text search config a table's tsv values were built with is recorded as a comment
 # on the column, so a later config change is detected instead of silently mixing stemmers.
@@ -108,7 +124,7 @@ class PgVectorStore:
         text_search_config: str = "english",
         lock_timeout: str = "5s",
         backfill_batch_size: int = 1000,
-        backfill_retry_seconds: float = 30.0,
+        maintenance_retry_seconds: float = 30.0,
     ) -> None:
         self.dsn = dsn
         self.text_search_config = text_search_config
@@ -117,7 +133,7 @@ class PgVectorStore:
         self.ef_search = ef_search
         self.lock_timeout = lock_timeout
         self.backfill_batch_size = backfill_batch_size
-        self.backfill_retry_seconds = backfill_retry_seconds
+        self.maintenance_retry_seconds = maintenance_retry_seconds
         self._min, self._max = min_pool_size, max_pool_size
         self._pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
         self._iterative_scan = False
@@ -166,6 +182,14 @@ class PgVectorStore:
     def _tsv_expr(self, metadata: sql.Composable, content: sql.Composable) -> sql.Composed:
         return sql.SQL(_TSV_EXPR).format(
             cfg=sql.Literal(self.text_search_config), metadata=metadata, content=content
+        )
+
+    def _trigger_ddl(self) -> sql.Composed:
+        return sql.SQL(_TSV_TRIGGER).format(
+            fn=sql.Identifier(f"{self.table}_tsv"),
+            trg=sql.Identifier(f"{self.table}_tsv"),
+            table=sql.Identifier(self.table),
+            expr=self._tsv_expr(sql.SQL("NEW.metadata"), sql.SQL("NEW.content")),
         )
 
     def _lock_key(self, purpose: str) -> sql.Composed:
@@ -233,6 +257,7 @@ class PgVectorStore:
                             tsv_idx=sql.Identifier(f"{t}_tsv_idx"),
                         )
                     )
+                    await conn.execute(self._trigger_ddl())
                     await conn.execute(comment)
                     return
 
@@ -248,6 +273,7 @@ class PgVectorStore:
                     await conn.execute(
                         sql.SQL("ALTER TABLE {} ADD COLUMN tsv tsvector").format(table)
                     )
+                    await conn.execute(self._trigger_ddl())
                     await conn.execute(comment)
                     return
 
@@ -257,67 +283,90 @@ class PgVectorStore:
                         f"Table {t} has a generated tsv column from a pre-release build. Run: "
                         f'ALTER TABLE "{t}" ALTER COLUMN tsv DROP EXPRESSION'
                     )
-                if stored_comment is None:
-                    await conn.execute(comment)
-                elif stored_comment != marker:
+                if stored_comment is not None and stored_comment != marker:
                     stored = stored_comment.removeprefix(_CONFIG_MARKER)
                     raise ValueError(
                         f"Table {t} was built with text search config '{stored}', not "
                         f"'{canonical}'. Use a different table or re-index."
                     )
+                if stored_comment is None:
+                    await conn.execute(comment)
+                has_trigger = await (
+                    await conn.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = "
+                        "to_regclass(quote_ident(%s)) AND tgname = %s AND NOT tgisinternal)",
+                        (t, f"{t}_tsv"),
+                    )
+                ).fetchone()
+                if not has_trigger or not has_trigger[0]:
+                    await conn.execute(self._trigger_ddl())
 
     async def _maintain_fulltext(self) -> None:
         """Fill in tsv for rows that lack it, then make sure the full-text index exists.
 
-        Only one instance does this at a time (session advisory lock); others skip it.
+        Only one instance does this at a time (session advisory lock). The others, and
+        an instance whose attempt failed, check back every ``maintenance_retry_seconds``
+        until the work is done, so it completes even if the instance doing it stops.
+        Once done, an attempt finds nothing to do and the task ends.
+        """
+        while True:
+            try:
+                if await self._maintain_once():
+                    return
+                log.info(
+                    "full-text maintenance of %s: another instance has it; checking back",
+                    self.table,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("full-text maintenance of %s failed; retrying", self.table)
+            await asyncio.sleep(self.maintenance_retry_seconds)
+
+    async def _maintain_once(self) -> bool:
+        """One attempt. False if another instance holds the maintenance lock.
+
         Holding the lock also means an INVALID index cannot be another instance's build
         in progress, so it is safe to drop and rebuild.
         """
         idx_name = f"{self.table}_tsv_idx"
-        try:
-            # CREATE INDEX CONCURRENTLY can't run in a transaction: autocommit connection.
-            async with await AsyncConnection.connect(self.dsn, autocommit=True) as conn:
-                got = await (
-                    await conn.execute(
-                        sql.SQL("SELECT pg_try_advisory_lock({})").format(
-                            self._lock_key("maintenance")
-                        )
-                    )
-                ).fetchone()
-                if not got or not got[0]:
-                    log.info("full-text maintenance of %s: another instance has it", self.table)
-                    return
+        # CREATE INDEX CONCURRENTLY can't run in a transaction: autocommit connection.
+        # The advisory lock is released when this connection closes.
+        async with await AsyncConnection.connect(self.dsn, autocommit=True) as conn:
+            got = await (
+                await conn.execute(
+                    sql.SQL("SELECT pg_try_advisory_lock({})").format(self._lock_key("maintenance"))
+                )
+            ).fetchone()
+            if not got or not got[0]:
+                return False
 
-                await self._backfill()
+            await self._backfill()
 
-                row = await (
-                    await conn.execute(
-                        "SELECT indisvalid FROM pg_index "
-                        "WHERE indexrelid = to_regclass(quote_ident(%s))",
-                        (idx_name,),
+            row = await (
+                await conn.execute(
+                    "SELECT indisvalid FROM pg_index "
+                    "WHERE indexrelid = to_regclass(quote_ident(%s))",
+                    (idx_name,),
+                )
+            ).fetchone()
+            if row and not row[0]:
+                await conn.execute(
+                    sql.SQL("DROP INDEX CONCURRENTLY {}").format(sql.Identifier(idx_name))
+                )
+            if not row or not row[0]:
+                await conn.execute(
+                    sql.SQL("CREATE INDEX CONCURRENTLY {} ON {} USING gin (tsv)").format(
+                        sql.Identifier(idx_name), sql.Identifier(self.table)
                     )
-                ).fetchone()
-                if row and not row[0]:
-                    await conn.execute(
-                        sql.SQL("DROP INDEX CONCURRENTLY {}").format(sql.Identifier(idx_name))
-                    )
-                if not row or not row[0]:
-                    await conn.execute(
-                        sql.SQL("CREATE INDEX CONCURRENTLY {} ON {} USING gin (tsv)").format(
-                            sql.Identifier(idx_name), sql.Identifier(self.table)
-                        )
-                    )
-                    log.info("built full-text index %s", idx_name)
-                # The advisory lock is released when this connection closes.
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("full-text maintenance of %s failed; retried on next start", self.table)
+                )
+                log.info("built full-text index %s", idx_name)
+            return True
 
     async def _backfill(self) -> None:
-        """Walk the table in primary-key order (each row is visited once per pass), then
-        check for stragglers (rows skipped because they were locked, or written without
-        tsv meanwhile) and repeat until none are left."""
+        """Fill in tsv for rows from before the column existed. Walks the table in
+        primary-key order (each row is visited once per pass), then checks for rows
+        skipped because they were locked, and repeats until none are left."""
         t = sql.Identifier(self.table)
         batch = sql.SQL(
             "UPDATE {t} SET tsv = {expr} WHERE id IN ("
@@ -341,7 +390,7 @@ class PgVectorStore:
                 row = await (await conn.execute(remaining)).fetchone()
             if not row or not row[0]:
                 break
-            await asyncio.sleep(self.backfill_retry_seconds)
+            await asyncio.sleep(self.maintenance_retry_seconds)
         if total:
             log.info("full-text backfill of %s: %d rows", self.table, total)
 
@@ -360,20 +409,17 @@ class PgVectorStore:
         query = sql.SQL(
             """
             INSERT INTO {table} (id, document_id, position, parent_id, content, metadata,
-                                 entities, acl_public, acl_users, acl_groups, embedding, tsv)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, {tsv})
+                                 entities, acl_public, acl_users, acl_groups, embedding)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (id) DO UPDATE SET
                 document_id = EXCLUDED.document_id, position = EXCLUDED.position,
                 parent_id = EXCLUDED.parent_id, content = EXCLUDED.content,
                 metadata = EXCLUDED.metadata, entities = EXCLUDED.entities,
                 acl_public = EXCLUDED.acl_public, acl_users = EXCLUDED.acl_users,
                 acl_groups = EXCLUDED.acl_groups, embedding = EXCLUDED.embedding,
-                tsv = EXCLUDED.tsv, updated_at = now()
+                updated_at = now()
             """
-        ).format(
-            table=sql.Identifier(self.table),
-            tsv=self._tsv_expr(sql.SQL("%s::jsonb"), sql.SQL("%s")),
-        )
+        ).format(table=sql.Identifier(self.table))  # tsv is set by the trigger
         rows = [
             (
                 c.id,
@@ -387,8 +433,6 @@ class PgVectorStore:
                 sorted(c.acl.users),
                 sorted(c.acl.groups),
                 _vector(v),
-                Jsonb(c.metadata),  # inputs to the tsv expression
-                c.content,
             )
             for c, v in zip(chunks, vectors, strict=True)
         ]

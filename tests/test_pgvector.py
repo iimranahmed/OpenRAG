@@ -405,31 +405,68 @@ async def test_upgrade_fails_fast_instead_of_queueing_behind_a_lock() -> None:
         await blocker.rollback()
 
 
-async def test_maintenance_is_skipped_while_another_instance_holds_it() -> None:
+async def test_maintenance_waits_for_another_instance_then_finishes() -> None:
+    """If the instance doing maintenance goes away, the others finish it without a
+    restart."""
     from psycopg import AsyncConnection
 
     from openrag.indexing.pgvector import PgVectorStore
 
     assert PG_URL
     async with legacy_table(["a", "b"]) as table:
-        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
-        async with await AsyncConnection.connect(PG_URL, autocommit=True) as other_instance:
-            await other_instance.execute(
-                "SELECT pg_advisory_lock(hashtext(%s))", (f"openrag:maintenance:{table}",)
-            )
-            try:
-                await s.open()
-                await s.wait_for_maintenance()
-                assert await count_missing_tsv(table) == 2  # left to the other instance
-            finally:
-                await s.close()
-        # Lock released (the other instance went away): the next start does the work.
+        s = PgVectorStore(
+            PG_URL,
+            HashEmbedder(dimensions=64),
+            table=table,
+            max_pool_size=2,
+            maintenance_retry_seconds=0.1,
+        )
         try:
-            await s.open()
-            await s.wait_for_maintenance()
+            async with await AsyncConnection.connect(PG_URL, autocommit=True) as other_instance:
+                await other_instance.execute(
+                    "SELECT pg_advisory_lock(hashtext(%s))", (f"openrag:maintenance:{table}",)
+                )
+                await s.open()
+                await asyncio.sleep(0.5)
+                assert s._maintenance is not None and not s._maintenance.done()
+                assert await count_missing_tsv(table) == 2  # left to the other instance
+            # The other instance disconnected (lock released) without finishing.
+            await asyncio.wait_for(s.wait_for_maintenance(), timeout=10)
             assert await count_missing_tsv(table) == 0
         finally:
             await s.close()
+
+
+async def test_writes_from_older_code_keep_tsv_in_step(store) -> None:  # type: ignore[no-untyped-def]
+    """An instance on the previous version writes rows without touching tsv; the
+    trigger must still index the new text (rolling upgrades)."""
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    await store.upsert([chunk("1", "d1", "retry policy", ACL(public=True))])
+    t = sql.Identifier(store.table)
+    vec = "[" + ",".join(["0.125"] * 64) + "]"
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as old_code:
+        # The previous version's upsert: no tsv column in the statement.
+        await old_code.execute(
+            sql.SQL(
+                "INSERT INTO {} (id, document_id, position, content, acl_public, embedding) "
+                "VALUES ('1', 'd1', 0, 'circuit breaker', true, %s) "
+                "ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content"
+            ).format(t),
+            (vec,),
+        )
+        await old_code.execute(
+            sql.SQL(
+                "INSERT INTO {} (id, document_id, position, content, acl_public, embedding) "
+                "VALUES ('2', 'd2', 0, 'bulkhead isolation', true, %s)"
+            ).format(t),
+            (vec,),
+        )
+    who = Principal(user_id="x")
+    assert [h.chunk.id for h in await store.search_keyword("circuit breaker", who, 5)] == ["1"]
+    assert await store.search_keyword("retry policy", who, 5) == []
+    assert [h.chunk.id for h in await store.search_keyword("bulkhead", who, 5)] == ["2"]
 
 
 async def test_backfill_retries_rows_that_were_locked() -> None:
@@ -445,28 +482,27 @@ async def test_backfill_retries_rows_that_were_locked() -> None:
             table=table,
             max_pool_size=2,
             backfill_batch_size=1,
-            backfill_retry_seconds=0.1,
+            maintenance_retry_seconds=0.1,
         )
         key = f"openrag:maintenance:{table}"
         try:
-            # Upgrade the schema while startup maintenance is held off...
-            async with await AsyncConnection.connect(PG_URL, autocommit=True) as holder:
-                await holder.execute("SELECT pg_advisory_lock(hashtext(%s))", (key,))
-                await s.open()
-                await s.wait_for_maintenance()
-            # ...then run maintenance while another transaction holds row "b".
+            holder = await AsyncConnection.connect(PG_URL, autocommit=True)
+            # Hold off maintenance while the schema is upgraded...
+            await holder.execute("SELECT pg_advisory_lock(hashtext(%s))", (key,))
+            await s.open()
             async with await AsyncConnection.connect(PG_URL) as blocker:
+                # ...lock row "b" in another transaction, then let maintenance run.
                 await blocker.execute(
                     sql.SQL("SELECT 1 FROM {} WHERE id = 'b' FOR UPDATE").format(
                         sql.Identifier(table)
                     )
                 )
-                task = asyncio.create_task(s._maintain_fulltext())
-                await asyncio.sleep(0.5)
-                assert not task.done()
+                await holder.close()
+                await asyncio.sleep(0.8)
+                assert s._maintenance is not None and not s._maintenance.done()
                 assert await count_missing_tsv(table) == 1  # only the locked row is left
                 await blocker.rollback()
-                await asyncio.wait_for(task, timeout=10)
+                await asyncio.wait_for(s.wait_for_maintenance(), timeout=10)
             assert await count_missing_tsv(table) == 0
         finally:
             await s.close()
