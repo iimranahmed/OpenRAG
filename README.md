@@ -268,7 +268,7 @@ make api
 ### Try it
 
 ```bash
-# Index a local folder in memory and run a keyword search over it
+# Index a local folder in memory and run a hybrid search over it (no database needed)
 .venv/bin/openrag search "retry policy" --path ./docs
 
 # Through the API: sync a source from openrag.yaml, then search it
@@ -308,6 +308,7 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | Connectors: Jira, Confluence, databases | 🚧 stubs (return HTTP 501) |
 | Heading-aware text chunking with breadcrumbs | ✅ |
 | **pgvector store**: HNSW cosine index, ACL filter in SQL, idempotent upserts | ✅ |
+| **Postgres full-text search** on the same table (stemming, heading boost, ACL in SQL) | ✅ |
 | Hybrid search: keyword + vector fused with Reciprocal Rank Fusion | ✅ |
 | Embeddings: any OpenAI-compatible API, or an offline hashing embedder for dev | ✅ |
 | In-memory keyword (BM25) and vector stores for dev/tests | ✅ |
@@ -315,7 +316,8 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | OpenSearch keyword store, reranking, answer generation (`/v1/query`), SSO | 🚧 planned |
 
 > In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
-> headers and the index lives in memory. **Do not expose this to untrusted networks.**
+> headers, and sync progress is kept in memory (a restart re-syncs everything, idempotently).
+> **Do not expose this to untrusted networks.**
 
 ---
 
@@ -345,8 +347,8 @@ vector_store:
   table: openrag_chunks
 
 keyword_store:
-  type: opensearch
-  url: ${OPENSEARCH_URL}
+  type: postgres                 # postgres | memory (opensearch planned)
+  text_search_config: english
 
 graph_store:
   enabled: true

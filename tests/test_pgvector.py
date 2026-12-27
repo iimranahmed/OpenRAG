@@ -87,6 +87,117 @@ async def test_dimension_mismatch_is_reported(store) -> None:  # type: ignore[no
         await other.open()
 
 
+async def test_keyword_search_ranks_stems_and_enforces_acl(store) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert(
+        [
+            Chunk(
+                id="h",
+                document_id="d1",
+                position=0,
+                acl=ACL(public=True),
+                content="Use jitter between attempts.",
+                metadata={"breadcrumb": "payments.md › Retry policy"},
+            ),
+            Chunk(
+                id="b",
+                document_id="d2",
+                position=0,
+                acl=ACL(public=True),
+                content="Our retry policies cover gateway timeouts.",
+            ),
+            Chunk(
+                id="s",
+                document_id="d3",
+                position=0,
+                acl=ACL(groups={"sre"}),
+                content="Retry policy incident: duplicate charges.",
+            ),
+            Chunk(
+                id="x",
+                document_id="d4",
+                position=0,
+                acl=ACL(public=True),
+                content="Team lunch menu.",
+            ),
+        ]
+    )
+    bob = Principal(user_id="bob")
+    hits = await store.search_keyword("Why did we change the retry policy?", bob, 10)
+    ids = [h.chunk.id for h in hits]
+    assert set(ids) == {"h", "b"}  # stemming: "policies" matches "policy"; ACL hides "s"
+    assert ids[0] == "h"  # heading (breadcrumb) matches outrank body matches
+    assert all(h.retriever == "pg_fts" for h in hits)
+
+    # Any word may match (OR): "jitter" alone finds h even though "lunch" doesn't appear.
+    assert [h.chunk.id for h in await store.search_keyword("jitter lunch", bob, 10)] in (
+        ["h", "x"],
+        ["x", "h"],
+    )
+    sre = Principal(user_id="eve", groups={"sre"})
+    assert "s" in {h.chunk.id for h in await store.search_keyword("duplicate charges", sre, 10)}
+
+
+@pytest.mark.parametrize(
+    "query", ["", "the and of", "it's", "a:b & c | !d", "'); DROP TABLE x; --", '\\ "" <-> *']
+)
+async def test_keyword_search_handles_odd_queries(store, query) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert([chunk("1", "d1", "plain text", ACL(public=True))])
+    assert isinstance(await store.search_keyword(query, Principal(user_id="x"), 5), list)
+    assert await store.count() == 1
+
+
+async def test_keyword_searcher_adapter(store) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert([chunk("1", "d1", "exponential backoff", ACL(public=True))])
+    [hit] = await store.keyword_searcher().search("backoff", Principal(user_id="x"), 5)
+    assert hit.chunk.id == "1"
+
+
+async def test_existing_table_gets_fulltext_column() -> None:
+    """Tables created before full-text search existed are migrated on open()."""
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_legacy_{uuid.uuid4().hex[:8]}"
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        await conn.execute(
+            sql.SQL(
+                "CREATE TABLE {} (id text PRIMARY KEY, document_id text NOT NULL, "
+                "position integer NOT NULL, parent_id text, content text NOT NULL, "
+                "metadata jsonb NOT NULL DEFAULT '{{}}', entities text[] NOT NULL DEFAULT '{{}}', "
+                "acl_public boolean NOT NULL DEFAULT false, "
+                "acl_users text[] NOT NULL DEFAULT '{{}}', "
+                "acl_groups text[] NOT NULL DEFAULT '{{}}', embedding vector(64) NOT NULL, "
+                "updated_at timestamptz NOT NULL DEFAULT now())"
+            ).format(sql.Identifier(table))
+        )
+        await conn.execute(
+            sql.SQL(
+                "INSERT INTO {} (id, document_id, position, content, acl_public, embedding) "
+                "VALUES ('old', 'd', 0, 'legacy backoff row', true, %s)"
+            ).format(sql.Identifier(table)),
+            ("[" + ",".join(["0.125"] * 64) + "]",),
+        )
+    s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
+    try:
+        await s.open()
+        [hit] = await s.search_keyword("backoff", Principal(user_id="x"), 5)
+        assert hit.chunk.id == "old"
+        await s.close()
+
+        other = PgVectorStore(
+            PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config="simple"
+        )
+        with pytest.raises(ValueError, match="text search config"):
+            await other.open()
+    finally:
+        await s.close()
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
 def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-untyped-def]
     from fastapi.testclient import TestClient
     from psycopg import connect, sql
@@ -105,6 +216,7 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
     cfg = OpenRAGConfig(
         embeddings=EmbeddingConfig(dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
+        keyword_store=StoreConfig(type="postgres"),
         sources=[SourceConfig(type=SourceType.FILES, name="docs", options={"path": str(docs_dir)})],
     )
     try:
@@ -112,6 +224,17 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
             assert client.post("/v1/sources/docs/sync").json()["chunks"] == 3
             hits = client.post("/v1/search", json={"query": "exponential backoff"}).json()
             assert "exponential backoff" in hits[0]["chunk"]["content"]
+        # A fresh app (as after a restart) finds the same content without re-syncing,
+        # through both the vector and the full-text index.
+        app = create_app(cfg)
+        with TestClient(app) as client:
+            hits = client.post("/v1/search", json={"query": "exponential backoff"}).json()
+            assert "exponential backoff" in hits[0]["chunk"]["content"]
+            assert hits[0]["retriever"] == "rrf"
+            [vector, keyword] = app.state.retriever.searchers
+            who = Principal(user_id="anonymous")
+            assert client.portal.call(keyword.search, "backoff", who, 5)[0].retriever == "pg_fts"
+            assert client.portal.call(vector.search, "backoff", who, 5)[0].retriever == "pgvector"
     finally:
         with connect(PG_URL, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))

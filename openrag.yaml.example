@@ -26,7 +26,8 @@ vector_store:
   table: openrag_chunks        # changing embedding dimensions requires a new table
 
 keyword_store:
-  type: memory                 # opensearch planned
+  type: postgres               # postgres (full-text search on the pgvector table) | memory
+  text_search_config: english  # stemming language; "simple" for code / mixed languages
 
 graph_store:
   enabled: false

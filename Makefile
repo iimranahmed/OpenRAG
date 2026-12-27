@@ -38,4 +38,4 @@ logs:
 	$(COMPOSE) logs -f api
 
 api:
-	.venv/bin/uvicorn openrag.api.app:app --reload --port 8000
+	.venv/bin/uvicorn openrag.api.app:create_app --factory --reload --port 8000

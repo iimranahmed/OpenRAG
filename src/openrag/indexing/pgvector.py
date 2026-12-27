@@ -1,7 +1,10 @@
-"""PostgreSQL + pgvector chunk store.
+"""PostgreSQL + pgvector chunk store, with Postgres full-text search on the same table.
 
-Each chunk is one row holding its text, metadata, ACL and embedding. Permissions are
-enforced in the SQL WHERE clause, so rows the caller cannot see are never returned.
+Each chunk is one row holding its text, metadata, ACL, embedding and a generated
+`tsvector`. Vector search (``search``) and keyword search (``search_keyword``, or the
+``keyword_searcher()`` adapter) read the same rows, so a chunk is written once.
+Permissions are enforced in the SQL WHERE clause, so rows the caller cannot see are never
+returned.
 
 Requires the `postgres` extra: pip install "openrag[postgres]".
 """
@@ -43,11 +46,24 @@ CREATE TABLE IF NOT EXISTS {table} (
     embedding    vector({dim}) NOT NULL,
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
+-- Adds full-text search to tables created before it existed (a one-time table rewrite).
+ALTER TABLE {table} ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (
+    setweight(to_tsvector({ts_config}::regconfig, coalesce(metadata->>'breadcrumb', '')), 'A')
+    || setweight(to_tsvector({ts_config}::regconfig, content), 'B')
+) STORED;
 CREATE INDEX IF NOT EXISTS {doc_idx} ON {table} (document_id);
 CREATE INDEX IF NOT EXISTS {users_idx} ON {table} USING gin (acl_users);
 CREATE INDEX IF NOT EXISTS {groups_idx} ON {table} USING gin (acl_groups);
 CREATE INDEX IF NOT EXISTS {hnsw_idx} ON {table} USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS {tsv_idx} ON {table} USING gin (tsv);
 """
+
+_ACL_CLAUSE = """(acl_public
+       OR %(user)s = ANY (acl_users)
+       OR acl_groups && %(groups)s::text[])"""
+
+_COLUMNS = """id, document_id, position, parent_id, content, metadata, entities,
+       acl_public, acl_users, acl_groups"""
 
 
 class PgVectorStore:
@@ -65,8 +81,10 @@ class PgVectorStore:
         min_pool_size: int = 1,
         max_pool_size: int = 10,
         ef_search: int = 100,
+        text_search_config: str = "english",
     ) -> None:
         self.dsn = dsn
+        self.text_search_config = text_search_config
         self.embedder = embedder
         self.table = table
         self.ef_search = ef_search
@@ -128,6 +146,20 @@ class PgVectorStore:
                     f"embedder produces {dim}. Use a different table or re-index."
                 )
 
+            existing_tsv = await (
+                await conn.execute(
+                    "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d "
+                    "JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum "
+                    "WHERE d.adrelid = to_regclass(%s) AND a.attname = 'tsv'",
+                    (t,),
+                )
+            ).fetchone()
+            if existing_tsv and f"'{self.text_search_config}'::regconfig" not in existing_tsv[0]:
+                raise ValueError(
+                    f"Table {t} was built with a different text search config than "
+                    f"'{self.text_search_config}'. Use a different table or re-index."
+                )
+
             await conn.execute(
                 sql.SQL(_SCHEMA).format(
                     table=sql.Identifier(t),
@@ -136,6 +168,8 @@ class PgVectorStore:
                     users_idx=sql.Identifier(f"{t}_acl_users_idx"),
                     groups_idx=sql.Identifier(f"{t}_acl_groups_idx"),
                     hnsw_idx=sql.Identifier(f"{t}_embedding_hnsw_idx"),
+                    tsv_idx=sql.Identifier(f"{t}_tsv_idx"),
+                    ts_config=sql.Literal(self.text_search_config),
                 )
             )
 
@@ -192,22 +226,56 @@ class PgVectorStore:
             await conn.execute(query, (document_id,))
 
     async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
+        """Vector (cosine) search."""
         [q] = await self.embedder.embed([query])
         stmt = sql.SQL(
+            "SELECT " + _COLUMNS + ", 1 - (embedding <=> %(q)s) AS score "
+            "FROM {table} WHERE " + _ACL_CLAUSE + " "
+            "ORDER BY embedding <=> %(q)s LIMIT %(k)s"
+        ).format(table=sql.Identifier(self.table))
+        return await self._fetch(stmt, {"q": _vector(q)}, principal, top_k, "pgvector")
+
+    async def search_keyword(
+        self, query: str, principal: Principal, top_k: int
+    ) -> list[ScoredChunk]:
+        """Full-text search. Any query word may match (OR), so natural-language questions
+        work; chunks matching more words, or matching in their heading, rank higher."""
+        stmt = sql.SQL(
             """
-            SELECT id, document_id, position, parent_id, content, metadata, entities,
-                   acl_public, acl_users, acl_groups,
-                   1 - (embedding <=> %(q)s) AS score
-            FROM {table}
-            WHERE acl_public
-               OR %(user)s = ANY (acl_users)
-               OR acl_groups && %(groups)s::text[]
-            ORDER BY embedding <=> %(q)s
+            WITH q AS (
+                SELECT nullif(array_to_string(array(
+                    SELECT quote_literal(lexeme)
+                    FROM unnest(tsvector_to_array(to_tsvector({cfg}::regconfig, %(text)s)))
+                         AS lexeme
+                ), ' | '), '')::tsquery AS tsq
+            )
+            SELECT """
+            + _COLUMNS
+            + """, ts_rank(tsv, q.tsq, 1) AS score
+            FROM {table}, q
+            WHERE q.tsq IS NOT NULL AND tsv @@ q.tsq AND """
+            + _ACL_CLAUSE
+            + """
+            ORDER BY score DESC, id
             LIMIT %(k)s
             """
-        ).format(table=sql.Identifier(self.table))
+        ).format(table=sql.Identifier(self.table), cfg=sql.Literal(self.text_search_config))
+        return await self._fetch(stmt, {"text": query}, principal, top_k, "pg_fts")
+
+    def keyword_searcher(self) -> PgKeywordSearcher:
+        """A searcher that runs ``search_keyword``, for use in a HybridRetriever."""
+        return PgKeywordSearcher(self)
+
+    async def _fetch(
+        self,
+        stmt: sql.Composed,
+        params: dict[str, Any],
+        principal: Principal,
+        top_k: int,
+        retriever: str,
+    ) -> list[ScoredChunk]:
         params = {
-            "q": _vector(q),
+            **params,
             "user": principal.user_id,
             "groups": sorted(principal.groups),
             "k": top_k,
@@ -227,7 +295,7 @@ class PgVectorStore:
                     acl=ACL(public=r[7], users=set(r[8]), groups=set(r[9])),
                 ),
                 score=float(r[10]),
-                retriever="pgvector",
+                retriever=retriever,
             )
             for r in rows
         ]
@@ -237,6 +305,16 @@ class PgVectorStore:
         async with self.pool.connection() as conn:
             row = await (await conn.execute(query)).fetchone()
         return int(row[0]) if row else 0
+
+
+class PgKeywordSearcher:
+    """Searcher view over a PgVectorStore's full-text index. Writes go through the store."""
+
+    def __init__(self, store: PgVectorStore) -> None:
+        self.store = store
+
+    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
+        return await self.store.search_keyword(query, principal, top_k)
 
 
 def _vector(values: Sequence[float]) -> Any:

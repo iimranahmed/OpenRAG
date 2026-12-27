@@ -19,7 +19,7 @@ from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.core.config import OpenRAGConfig, load_config
 from openrag.core.models import Principal, ScoredChunk
-from openrag.indexing.factory import build_stores
+from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import SyncResult, ingest
 
@@ -51,24 +51,24 @@ def principal(
 
 def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
     config = config or load_config()
-    stores = build_stores(config)
+    index = build_index(config)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        for store in stores:
+        for store in index.writers:
             if hasattr(store, "open"):
                 await store.open()
         try:
             yield
         finally:
-            for store in stores:
+            for store in index.writers:
                 if hasattr(store, "close"):
                     await store.close()
 
     app = FastAPI(title="OpenRAG", version=__version__, lifespan=lifespan)
     app.state.config = config
-    app.state.stores = stores
-    app.state.retriever = HybridRetriever(stores, config.retrieval.top_k)
+    app.state.writers = index.writers
+    app.state.retriever = HybridRetriever(index.searchers, config.retrieval.top_k)
     app.state.cursors = {}
 
     def cfg(request: Request) -> OpenRAGConfig:
@@ -93,7 +93,7 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
         try:
             connector = build_connector(source)
             since = None if full else request.app.state.cursors.get(name)
-            result = await ingest(connector, TextChunker(), request.app.state.stores, since)
+            result = await ingest(connector, TextChunker(), request.app.state.writers, since)
         except NotImplementedError as exc:
             raise HTTPException(501, str(exc)) from exc
         request.app.state.cursors[name] = result.cursor
@@ -110,6 +110,3 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
         raise HTTPException(501, "Answer generation is not implemented yet; use /v1/search")
 
     return app
-
-
-app = create_app()
