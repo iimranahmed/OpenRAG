@@ -72,6 +72,19 @@ def test_factory_postgres_keyword_shares_the_pgvector_table() -> None:
     assert index.searchers[1].store is store
 
 
+def test_factory_skips_fulltext_checks_when_keyword_search_is_not_postgres() -> None:
+    from openrag.indexing.pgvector import PgVectorStore
+
+    index = build_index(
+        OpenRAGConfig(
+            vector_store=StoreConfig(type="pgvector", url="postgresql://unused"),
+            keyword_store=StoreConfig(type="memory", text_search_config="simple"),
+        )
+    )
+    [pg] = [w for w in index.writers if isinstance(w, PgVectorStore)]
+    assert pg.text_search_config is None
+
+
 def test_factory_rejects_bad_combinations() -> None:
     with pytest.raises(NotImplementedError):
         build_index(OpenRAGConfig(keyword_store=StoreConfig(type="opensearch")))

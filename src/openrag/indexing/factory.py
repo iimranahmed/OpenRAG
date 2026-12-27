@@ -56,8 +56,13 @@ def build_index(config: OpenRAGConfig, embedder: Embedder | None = None) -> Inde
 
             if not vs.url:
                 raise ValueError("vector_store.url is required for pgvector")
+            # Only check the table's full-text setup when keyword search will use it.
+            uses_fts = ks.enabled and ks.type == "postgres"
             pg_store = PgVectorStore(
-                vs.url, embedder, table=vs.table, text_search_config=ks.text_search_config
+                vs.url,
+                embedder,
+                table=vs.table,
+                text_search_config=ks.text_search_config if uses_fts else None,
             )
             index.writers.append(pg_store)
             index.searchers.append(pg_store)
