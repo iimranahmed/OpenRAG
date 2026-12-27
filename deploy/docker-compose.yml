@@ -1,3 +1,5 @@
+# Default:            docker compose -f deploy/docker-compose.yml up -d --build   (postgres + api)
+# Planned services:   add --profile full  (opensearch, redis, minio)  /  --profile graph (neo4j)
 name: openrag
 
 services:
@@ -7,33 +9,61 @@ services:
       POSTGRES_USER: openrag
       POSTGRES_PASSWORD: openrag
       POSTGRES_DB: openrag
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U openrag"]
+      test: ["CMD-SHELL", "pg_isready -U openrag -d openrag"]
       interval: 5s
       retries: 10
 
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    env_file: [../.env]   # `make up` creates it from .env.example
+    environment:
+      OPENRAG_CONFIG: /app/openrag.yaml
+      DATABASE_URL: postgresql://openrag:openrag@postgres:5432/openrag
+      VECTOR_STORE_URL: postgresql://openrag:openrag@postgres:5432/openrag
+      OPENSEARCH_URL: http://opensearch:9200
+      REDIS_URL: redis://redis:6379/0
+      OBJECT_STORE_URL: http://minio:9000
+    volumes:
+      - ../openrag.yaml:/app/openrag.yaml:ro
+      # Content to index. Sources in openrag.yaml use paths relative to /app, e.g. ./docs
+      - ../docs:/app/docs:ro
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health')"]
+      interval: 10s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # --- Planned backends (not used by the code yet) ---------------------------
   opensearch:
     image: opensearchproject/opensearch:2.15.0
+    profiles: [full]
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
-    ports: ["9200:9200"]
+    ports: ["127.0.0.1:9200:9200"]
     volumes: [osdata:/usr/share/opensearch/data]
 
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    profiles: [full]
+    ports: ["127.0.0.1:6379:6379"]
 
   minio:
     image: minio/minio:latest
+    profiles: [full]
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: openrag
       MINIO_ROOT_PASSWORD: openrag-dev
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
 
   neo4j:
@@ -41,23 +71,8 @@ services:
     profiles: [graph]
     environment:
       NEO4J_AUTH: neo4j/openrag-dev
-    ports: ["7474:7474", "7687:7687"]
+    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
     volumes: [neo4jdata:/data]
-
-  api:
-    build: { context: .., dockerfile: deploy/Dockerfile }
-    env_file: [../.env]
-    environment:
-      DATABASE_URL: postgresql://openrag:openrag@postgres:5432/openrag
-      VECTOR_STORE_URL: postgresql://openrag:openrag@postgres:5432/openrag
-      OPENSEARCH_URL: http://opensearch:9200
-      REDIS_URL: redis://redis:6379/0
-      OBJECT_STORE_URL: http://minio:9000
-    ports: ["8000:8000"]
-    depends_on:
-      postgres: { condition: service_healthy }
-      opensearch: { condition: service_started }
-      redis: { condition: service_started }
 
 volumes:
   pgdata:

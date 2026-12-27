@@ -278,12 +278,26 @@ curl -X POST localhost:8000/v1/search -H 'Content-Type: application/json' \
      -d '{"query": "retry policy"}'
 ```
 
-### Full stack (Docker)
+### Run with Docker
 
 ```bash
-make up          # Postgres+pgvector, OpenSearch, Redis, MinIO, API
-docker compose -f deploy/docker-compose.yml --profile graph up -d   # + Neo4j
+make up      # creates .env / openrag.yaml from the examples if missing, builds, starts
+make logs    # follow API logs
+make down    # stop (data is kept in the `openrag_pgdata` volume)
 ```
+
+This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
+(interactive docs at `/docs`). Ports are bound to localhost only.
+
+- `openrag.yaml` is mounted read-only into the API container. Edit it and
+  `docker compose -f deploy/docker-compose.yml restart api` to apply.
+- `./docs` is mounted at `/app/docs`. Mount more folders in `deploy/docker-compose.yml`
+  to index other content.
+- To use a real embedding model, set `OPENAI_API_KEY` in `.env` and switch
+  `embeddings` in `openrag.yaml` to `provider: openai`. Changing dimensions needs a new
+  `vector_store.table`.
+- Backends that aren't wired in yet (OpenSearch, Redis, MinIO) are behind
+  `--profile full`; Neo4j is behind `--profile graph`.
 
 ### What works today
 

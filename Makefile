@@ -1,6 +1,6 @@
 PG_TEST_URL ?= postgresql://postgres:test@localhost:55432/postgres
 
-.PHONY: install test test-integration lint format typecheck up down api
+.PHONY: install test test-integration lint format typecheck up down logs api
 
 install:
 	python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
@@ -23,11 +23,19 @@ format:
 typecheck:
 	.venv/bin/mypy src
 
+COMPOSE = docker compose -f deploy/docker-compose.yml
+
+# Creates .env and openrag.yaml from the examples if missing, then builds and starts.
 up:
-	docker compose -f deploy/docker-compose.yml up -d
+	@test -f .env || cp .env.example .env
+	@test -f openrag.yaml || cp openrag.yaml.example openrag.yaml
+	$(COMPOSE) up -d --build --wait
 
 down:
-	docker compose -f deploy/docker-compose.yml down
+	$(COMPOSE) down
+
+logs:
+	$(COMPOSE) logs -f api
 
 api:
 	.venv/bin/uvicorn openrag.api.app:app --reload --port 8000
