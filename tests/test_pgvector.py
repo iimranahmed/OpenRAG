@@ -4,9 +4,11 @@ docker run -d --name openrag-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 pgv
 OPENRAG_TEST_PG_URL=postgresql://postgres:test@localhost:55432/postgres pytest -m integration
 """
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 
@@ -312,10 +314,60 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
-async def test_open_fails_fast_instead_of_queueing_behind_a_lock(store) -> None:  # type: ignore[no-untyped-def]
+@asynccontextmanager
+async def legacy_table(ids: list[str]) -> AsyncIterator[str]:
+    """A chunk table as created before full-text search existed, with one row per id."""
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    table = f"test_legacy_{uuid.uuid4().hex[:8]}"
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        await conn.execute(
+            sql.SQL(
+                "CREATE TABLE {} (id text PRIMARY KEY, document_id text NOT NULL, "
+                "position integer NOT NULL, parent_id text, content text NOT NULL, "
+                "metadata jsonb NOT NULL DEFAULT '{{}}', entities text[] NOT NULL DEFAULT '{{}}', "
+                "acl_public boolean NOT NULL DEFAULT false, "
+                "acl_users text[] NOT NULL DEFAULT '{{}}', "
+                "acl_groups text[] NOT NULL DEFAULT '{{}}', embedding vector(64) NOT NULL, "
+                "updated_at timestamptz NOT NULL DEFAULT now())"
+            ).format(sql.Identifier(table))
+        )
+        for i in ids:
+            await conn.execute(
+                sql.SQL(
+                    "INSERT INTO {} (id, document_id, position, content, acl_public, embedding) "
+                    "VALUES (%s, %s, 0, 'legacy backoff row', true, %s)"
+                ).format(sql.Identifier(table)),
+                (i, f"doc-{i}", "[" + ",".join(["0.125"] * 64) + "]"),
+            )
+    try:
+        yield table
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def count_missing_tsv(table: str) -> int:
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        row = await (
+            await conn.execute(
+                sql.SQL("SELECT count(*) FROM {} WHERE tsv IS NULL").format(sql.Identifier(table))
+            )
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_open_on_up_to_date_table_takes_no_table_lock(store) -> None:  # type: ignore[no-untyped-def]
+    """Restarts and extra replicas must start even while the table is busy."""
     import time
 
-    from psycopg import AsyncConnection, errors, sql
+    from psycopg import AsyncConnection, sql
 
     from openrag.indexing.pgvector import PgVectorStore
 
@@ -328,7 +380,114 @@ async def test_open_fails_fast_instead_of_queueing_behind_a_lock(store) -> None:
             PG_URL, HashEmbedder(dimensions=64), table=store.table, lock_timeout="500ms"
         )
         started = time.monotonic()
+        await other._ensure_schema()  # schema step only; maintenance would wait on rows
+        assert time.monotonic() - started < 2
+        await blocker.rollback()
+
+
+async def test_upgrade_fails_fast_instead_of_queueing_behind_a_lock() -> None:
+    import time
+
+    from psycopg import AsyncConnection, errors, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    async with legacy_table(["a"]) as table, await AsyncConnection.connect(PG_URL) as blocker:
+        await blocker.execute(
+            sql.SQL("LOCK TABLE {} IN ACCESS SHARE MODE").format(sql.Identifier(table))
+        )
+        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, lock_timeout="500ms")
+        started = time.monotonic()
         with pytest.raises(errors.LockNotAvailable):
-            await other.open()
+            await s.open()
         assert time.monotonic() - started < 5
         await blocker.rollback()
+
+
+async def test_maintenance_is_skipped_while_another_instance_holds_it() -> None:
+    from psycopg import AsyncConnection
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    async with legacy_table(["a", "b"]) as table:
+        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as other_instance:
+            await other_instance.execute(
+                "SELECT pg_advisory_lock(hashtext(%s))", (f"openrag:maintenance:{table}",)
+            )
+            try:
+                await s.open()
+                await s.wait_for_maintenance()
+                assert await count_missing_tsv(table) == 2  # left to the other instance
+            finally:
+                await s.close()
+        # Lock released (the other instance went away): the next start does the work.
+        try:
+            await s.open()
+            await s.wait_for_maintenance()
+            assert await count_missing_tsv(table) == 0
+        finally:
+            await s.close()
+
+
+async def test_backfill_retries_rows_that_were_locked() -> None:
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    async with legacy_table(["a", "b", "c", "d"]) as table:
+        s = PgVectorStore(
+            PG_URL,
+            HashEmbedder(dimensions=64),
+            table=table,
+            max_pool_size=2,
+            backfill_batch_size=1,
+            backfill_retry_seconds=0.1,
+        )
+        key = f"openrag:maintenance:{table}"
+        try:
+            # Upgrade the schema while startup maintenance is held off...
+            async with await AsyncConnection.connect(PG_URL, autocommit=True) as holder:
+                await holder.execute("SELECT pg_advisory_lock(hashtext(%s))", (key,))
+                await s.open()
+                await s.wait_for_maintenance()
+            # ...then run maintenance while another transaction holds row "b".
+            async with await AsyncConnection.connect(PG_URL) as blocker:
+                await blocker.execute(
+                    sql.SQL("SELECT 1 FROM {} WHERE id = 'b' FOR UPDATE").format(
+                        sql.Identifier(table)
+                    )
+                )
+                task = asyncio.create_task(s._maintain_fulltext())
+                await asyncio.sleep(0.5)
+                assert not task.done()
+                assert await count_missing_tsv(table) == 1  # only the locked row is left
+                await blocker.rollback()
+                await asyncio.wait_for(task, timeout=10)
+            assert await count_missing_tsv(table) == 0
+        finally:
+            await s.close()
+
+
+@pytest.mark.parametrize("lexeme", ["a\\b", "it's", "x''y", "\\", "plain"])
+async def test_tsquery_lexeme_quoting_round_trips(lexeme: str) -> None:
+    """Lexemes with backslashes or quotes must reach tsquery unchanged."""
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import _TSQUERY_LEXEME
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        row = await (
+            await conn.execute(
+                sql.SQL(
+                    "SELECT array_to_tsvector(ARRAY[%(l)s]) @@ (" + _TSQUERY_LEXEME + ")::tsquery "
+                    "FROM (SELECT %(l)s::text AS lexeme) x"
+                ),
+                {"l": lexeme},
+            )
+        ).fetchone()
+    assert row == (True,)

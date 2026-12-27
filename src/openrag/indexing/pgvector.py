@@ -37,11 +37,10 @@ except ImportError as exc:  # pragma: no cover
 
 log = logging.getLogger(__name__)
 
-# Only statements that are instant on an existing table: IF NOT EXISTS no-ops, or (for
-# tables created before full-text search) adding a nullable column, which does not
-# rewrite the table. The full-text index is built later, CONCURRENTLY.
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS {table} (
+# Run only when the table does not exist yet, so the CREATE INDEX statements (which lock
+# the table against writes) never touch a populated table at startup.
+_CREATE_TABLE = """
+CREATE TABLE {table} (
     id           text PRIMARY KEY,
     document_id  text NOT NULL,
     position     integer NOT NULL,
@@ -56,12 +55,20 @@ CREATE TABLE IF NOT EXISTS {table} (
     tsv          tsvector,
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE {table} ADD COLUMN IF NOT EXISTS tsv tsvector;
-CREATE INDEX IF NOT EXISTS {doc_idx} ON {table} (document_id);
-CREATE INDEX IF NOT EXISTS {users_idx} ON {table} USING gin (acl_users);
-CREATE INDEX IF NOT EXISTS {groups_idx} ON {table} USING gin (acl_groups);
-CREATE INDEX IF NOT EXISTS {hnsw_idx} ON {table} USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX {doc_idx} ON {table} (document_id);
+CREATE INDEX {users_idx} ON {table} USING gin (acl_users);
+CREATE INDEX {groups_idx} ON {table} USING gin (acl_groups);
+CREATE INDEX {hnsw_idx} ON {table} USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX {tsv_idx} ON {table} USING gin (tsv);
 """
+
+# Quote one lexeme for tsquery input, where backslash and single quote are the escapes:
+# chr(39) is ' and chr(92) is \. (quote_literal is wrong here: for text containing a
+# backslash it emits E'...' syntax, which tsquery does not understand.)
+_TSQUERY_LEXEME = (
+    "chr(39) || replace(replace(lexeme, chr(92), chr(92) || chr(92)),"
+    " chr(39), chr(39) || chr(39)) || chr(39)"
+)
 
 # Heading breadcrumb weighted above body text. {metadata} and {content} are columns
 # (backfill) or query parameters (upsert).
@@ -101,6 +108,7 @@ class PgVectorStore:
         text_search_config: str = "english",
         lock_timeout: str = "5s",
         backfill_batch_size: int = 1000,
+        backfill_retry_seconds: float = 30.0,
     ) -> None:
         self.dsn = dsn
         self.text_search_config = text_search_config
@@ -109,6 +117,7 @@ class PgVectorStore:
         self.ef_search = ef_search
         self.lock_timeout = lock_timeout
         self.backfill_batch_size = backfill_batch_size
+        self.backfill_retry_seconds = backfill_retry_seconds
         self._min, self._max = min_pool_size, max_pool_size
         self._pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
         self._iterative_scan = False
@@ -159,7 +168,12 @@ class PgVectorStore:
             cfg=sql.Literal(self.text_search_config), metadata=metadata, content=content
         )
 
+    def _lock_key(self, purpose: str) -> sql.Composed:
+        return sql.SQL("hashtext({})").format(sql.Literal(f"openrag:{purpose}:{self.table}"))
+
     async def _ensure_schema(self) -> None:
+        """Create or upgrade the table. On a table that is already up to date this takes
+        no table locks at all: it only reads the catalog."""
         dim = self.embedder.dimensions
         t = self.table
         async with await AsyncConnection.connect(self.dsn, autocommit=True) as conn:
@@ -181,82 +195,101 @@ class PgVectorStore:
             ).fetchone()
             assert canonical_row is not None
             canonical = canonical_row[0]
+            marker = _CONFIG_MARKER + canonical
 
-            # quote_ident: the table is created with a quoted identifier, so mixed-case
-            # names must be looked up quoted too.
-            columns = {
-                r[0]: r[1:]
-                for r in await (
-                    await conn.execute(
-                        "SELECT attname, atttypmod, attgenerated, "
-                        "col_description(attrelid, attnum) FROM pg_attribute "
-                        "WHERE attrelid = to_regclass(quote_ident(%s)) "
-                        "AND attname IN ('embedding', 'tsv') AND NOT attisdropped",
-                        (t,),
-                    )
-                ).fetchall()
-            }
-            if "embedding" in columns and columns["embedding"][0] != dim:
-                raise ValueError(
-                    f"Table {t} stores {columns['embedding'][0]}-dimension embeddings but the "
-                    f"configured embedder produces {dim}. Use a different table or re-index."
+            async with conn.transaction():
+                # Serialises schema changes between instances starting at the same time.
+                await conn.execute(
+                    sql.SQL("SELECT pg_advisory_xact_lock({})").format(self._lock_key("schema"))
                 )
-            if "tsv" in columns:
-                _, generated, comment = columns["tsv"]
+                # quote_ident: the table is created with a quoted identifier, so mixed-case
+                # names must be looked up quoted too.
+                columns = {
+                    r[0]: r[1:]
+                    for r in await (
+                        await conn.execute(
+                            "SELECT attname, atttypmod, attgenerated, "
+                            "col_description(attrelid, attnum) FROM pg_attribute "
+                            "WHERE attrelid = to_regclass(quote_ident(%s)) "
+                            "AND attname IN ('embedding', 'tsv') AND NOT attisdropped",
+                            (t,),
+                        )
+                    ).fetchall()
+                }
+                table = sql.Identifier(t)
+                comment = sql.SQL("COMMENT ON COLUMN {}.tsv IS {}").format(
+                    table, sql.Literal(marker)
+                )
+
+                if "embedding" not in columns:  # new table
+                    await conn.execute(
+                        sql.SQL(_CREATE_TABLE).format(
+                            table=table,
+                            dim=sql.Literal(dim),
+                            doc_idx=sql.Identifier(f"{t}_document_id_idx"),
+                            users_idx=sql.Identifier(f"{t}_acl_users_idx"),
+                            groups_idx=sql.Identifier(f"{t}_acl_groups_idx"),
+                            hnsw_idx=sql.Identifier(f"{t}_embedding_hnsw_idx"),
+                            tsv_idx=sql.Identifier(f"{t}_tsv_idx"),
+                        )
+                    )
+                    await conn.execute(comment)
+                    return
+
+                if columns["embedding"][0] != dim:
+                    raise ValueError(
+                        f"Table {t} stores {columns['embedding'][0]}-dimension embeddings but "
+                        f"the configured embedder produces {dim}. Use a different table or "
+                        f"re-index."
+                    )
+                if "tsv" not in columns:
+                    # Table from before full-text search: adding a nullable column is
+                    # metadata-only (no rewrite). Rows are backfilled in the background.
+                    await conn.execute(
+                        sql.SQL("ALTER TABLE {} ADD COLUMN tsv tsvector").format(table)
+                    )
+                    await conn.execute(comment)
+                    return
+
+                _, generated, stored_comment = columns["tsv"]
                 if generated:
                     raise ValueError(
                         f"Table {t} has a generated tsv column from a pre-release build. Run: "
                         f'ALTER TABLE "{t}" ALTER COLUMN tsv DROP EXPRESSION'
                     )
-                stored = (comment or "").removeprefix(_CONFIG_MARKER) or None
-                if stored is not None and stored != canonical:
+                if stored_comment is None:
+                    await conn.execute(comment)
+                elif stored_comment != marker:
+                    stored = stored_comment.removeprefix(_CONFIG_MARKER)
                     raise ValueError(
                         f"Table {t} was built with text search config '{stored}', not "
                         f"'{canonical}'. Use a different table or re-index."
                     )
 
-            async with conn.transaction():
-                await conn.execute(
-                    sql.SQL(_SCHEMA).format(
-                        table=sql.Identifier(t),
-                        dim=sql.Literal(dim),
-                        doc_idx=sql.Identifier(f"{t}_document_id_idx"),
-                        users_idx=sql.Identifier(f"{t}_acl_users_idx"),
-                        groups_idx=sql.Identifier(f"{t}_acl_groups_idx"),
-                        hnsw_idx=sql.Identifier(f"{t}_embedding_hnsw_idx"),
-                    )
-                )
-                await conn.execute(
-                    sql.SQL("COMMENT ON COLUMN {}.tsv IS {}").format(
-                        sql.Identifier(t), sql.Literal(_CONFIG_MARKER + canonical)
-                    )
-                )
-
     async def _maintain_fulltext(self) -> None:
-        """Fill in tsv for rows written before full-text search existed, in small
-        batches, then build the full-text index without blocking writes."""
-        t = sql.Identifier(self.table)
+        """Fill in tsv for rows that lack it, then make sure the full-text index exists.
+
+        Only one instance does this at a time (session advisory lock); others skip it.
+        Holding the lock also means an INVALID index cannot be another instance's build
+        in progress, so it is safe to drop and rebuild.
+        """
         idx_name = f"{self.table}_tsv_idx"
         try:
-            backfill = sql.SQL(
-                "UPDATE {t} SET tsv = {expr} WHERE id IN "
-                "(SELECT id FROM {t} WHERE tsv IS NULL LIMIT %s FOR UPDATE SKIP LOCKED)"
-            ).format(
-                t=t, expr=self._tsv_expr(sql.Identifier("metadata"), sql.Identifier("content"))
-            )
-            total = 0
-            while True:
-                async with self.pool.connection() as conn:
-                    cur = await conn.execute(backfill, (self.backfill_batch_size,))
-                if cur.rowcount <= 0:
-                    break
-                total += cur.rowcount
-            if total:
-                log.info("full-text backfill of %s: %d rows", self.table, total)
-
-            # CREATE INDEX CONCURRENTLY can't run in a transaction, so use an autocommit
-            # connection. A previous interrupted build leaves an INVALID index: rebuild it.
+            # CREATE INDEX CONCURRENTLY can't run in a transaction: autocommit connection.
             async with await AsyncConnection.connect(self.dsn, autocommit=True) as conn:
+                got = await (
+                    await conn.execute(
+                        sql.SQL("SELECT pg_try_advisory_lock({})").format(
+                            self._lock_key("maintenance")
+                        )
+                    )
+                ).fetchone()
+                if not got or not got[0]:
+                    log.info("full-text maintenance of %s: another instance has it", self.table)
+                    return
+
+                await self._backfill()
+
                 row = await (
                     await conn.execute(
                         "SELECT indisvalid FROM pg_index "
@@ -270,15 +303,47 @@ class PgVectorStore:
                     )
                 if not row or not row[0]:
                     await conn.execute(
-                        sql.SQL(
-                            "CREATE INDEX CONCURRENTLY IF NOT EXISTS {} ON {} USING gin (tsv)"
-                        ).format(sql.Identifier(idx_name), t)
+                        sql.SQL("CREATE INDEX CONCURRENTLY {} ON {} USING gin (tsv)").format(
+                            sql.Identifier(idx_name), sql.Identifier(self.table)
+                        )
                     )
                     log.info("built full-text index %s", idx_name)
+                # The advisory lock is released when this connection closes.
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("full-text maintenance of %s failed; retried on next start", self.table)
+
+    async def _backfill(self) -> None:
+        """Walk the table in primary-key order (each row is visited once per pass), then
+        check for stragglers (rows skipped because they were locked, or written without
+        tsv meanwhile) and repeat until none are left."""
+        t = sql.Identifier(self.table)
+        batch = sql.SQL(
+            "UPDATE {t} SET tsv = {expr} WHERE id IN ("
+            "  SELECT id FROM {t} WHERE id > %s AND tsv IS NULL"
+            "  ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED"
+            ") RETURNING id"
+        ).format(t=t, expr=self._tsv_expr(sql.Identifier("metadata"), sql.Identifier("content")))
+        remaining = sql.SQL("SELECT EXISTS (SELECT 1 FROM {} WHERE tsv IS NULL)").format(t)
+        total = 0
+        while True:
+            last = ""
+            while True:
+                async with self.pool.connection() as conn:
+                    cur = await conn.execute(batch, (last, self.backfill_batch_size))
+                    ids = [r[0] for r in await cur.fetchall()]
+                if not ids:
+                    break
+                total += len(ids)
+                last = max(ids)
+            async with self.pool.connection() as conn:
+                row = await (await conn.execute(remaining)).fetchone()
+            if not row or not row[0]:
+                break
+            await asyncio.sleep(self.backfill_retry_seconds)
+        if total:
+            log.info("full-text backfill of %s: %d rows", self.table, total)
 
     @property
     def pool(self) -> AsyncConnectionPool[AsyncConnection[Any]]:
@@ -356,7 +421,9 @@ class PgVectorStore:
             """
             WITH q AS (
                 SELECT nullif(array_to_string(array(
-                    SELECT quote_literal(lexeme)
+                    SELECT """
+            + _TSQUERY_LEXEME
+            + """
                     FROM unnest(tsvector_to_array(to_tsvector({cfg}::regconfig, %(text)s)))
                          AS lexeme
                 ), ' | '), '')::tsquery AS tsq
