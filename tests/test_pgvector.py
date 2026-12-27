@@ -198,6 +198,53 @@ async def test_existing_table_gets_fulltext_column() -> None:
             await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
+@pytest.mark.parametrize("spelling", ["English", "pg_catalog.english"])
+async def test_reopen_with_equivalent_config_spelling(spelling: str) -> None:
+    """Postgres normalises config names; reopening must not report a false mismatch."""
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_cfg_{uuid.uuid4().hex[:8]}"
+    try:
+        for _ in range(2):
+            s = PgVectorStore(
+                PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config=spelling
+            )
+            await s.open()
+            await s.close()
+        with pytest.raises(Exception, match="does not exist"):
+            await PgVectorStore(
+                PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config="klingon"
+            ).open()
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def test_mismatch_checks_work_for_mixed_case_table_names() -> None:
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"Test_Mixed_{uuid.uuid4().hex[:8]}"
+    try:
+        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table)
+        await s.open()
+        await s.close()
+        with pytest.raises(ValueError, match="text search config"):
+            await PgVectorStore(
+                PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config="simple"
+            ).open()
+        with pytest.raises(ValueError, match="64-dimension"):
+            await PgVectorStore(PG_URL, HashEmbedder(dimensions=32), table=table).open()
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
 def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-untyped-def]
     from fastapi.testclient import TestClient
     from psycopg import connect, sql

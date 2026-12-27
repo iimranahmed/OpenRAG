@@ -136,7 +136,7 @@ class PgVectorStore:
             existing = await (
                 await conn.execute(
                     "SELECT atttypmod FROM pg_attribute "
-                    "WHERE attrelid = to_regclass(%s) AND attname = 'embedding'",
+                    "WHERE attrelid = to_regclass(quote_ident(%s)) AND attname = 'embedding'",
                     (t,),
                 )
             ).fetchone()
@@ -150,11 +150,18 @@ class PgVectorStore:
                 await conn.execute(
                     "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d "
                     "JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum "
-                    "WHERE d.adrelid = to_regclass(%s) AND a.attname = 'tsv'",
+                    "WHERE d.adrelid = to_regclass(quote_ident(%s)) AND a.attname = 'tsv'",
                     (t,),
                 )
             ).fetchone()
-            if existing_tsv and f"'{self.text_search_config}'::regconfig" not in existing_tsv[0]:
+            # Postgres stores the config by OID and prints its canonical name (e.g.
+            # "English" and "pg_catalog.english" both print as 'english'), so compare
+            # canonical names, not what the user typed. Also fails fast on unknown configs.
+            canonical = await (
+                await conn.execute("SELECT %s::regconfig::text", (self.text_search_config,))
+            ).fetchone()
+            assert canonical is not None
+            if existing_tsv and f"'{canonical[0]}'::regconfig" not in existing_tsv[0]:
                 raise ValueError(
                     f"Table {t} was built with a different text search config than "
                     f"'{self.text_search_config}'. Use a different table or re-index."

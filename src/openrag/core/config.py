@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -88,9 +88,11 @@ def _expand_env(value: Any) -> Any:
 def load_config(path: Path | str | None = None) -> OpenRAGConfig:
     """Load config from path (default: $OPENRAG_CONFIG or openrag.yaml); defaults if absent.
 
-    Variables in ./.env are loaded first; real environment variables take precedence.
+    Variables from the nearest .env at or above the working directory are loaded first;
+    real environment variables take precedence.
     """
-    load_dotenv(override=False)  # make .env values available to ${VAR} expansion
+    # Search from the working directory, not from this module's install location.
+    load_dotenv(find_dotenv(usecwd=True), override=False)
     path = Path(path) if path else Settings().config
     if not path.exists():
         return OpenRAGConfig()
