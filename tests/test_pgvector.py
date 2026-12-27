@@ -30,6 +30,7 @@ async def store() -> AsyncIterator["PgVectorStore"]:  # noqa: F821
     table = f"test_chunks_{uuid.uuid4().hex[:8]}"
     s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
     await s.open()
+    await s.wait_for_maintenance()
     try:
         yield s
     finally:
@@ -180,11 +181,35 @@ async def test_existing_table_gets_fulltext_column() -> None:
             ).format(sql.Identifier(table)),
             ("[" + ",".join(["0.125"] * 64) + "]",),
         )
-    s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
+
+    async def table_state() -> tuple[int, bool | None]:
+        """(physical file id, whether the full-text index exists and is valid)."""
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT pg_relation_filenode(quote_ident(%s)), "
+                    "(SELECT indisvalid FROM pg_index "
+                    " WHERE indexrelid = to_regclass(quote_ident(%s)))",
+                    (table, f"{table}_tsv_idx"),
+                )
+            ).fetchone()
+        assert row is not None
+        return row[0], row[1]
+
+    filenode_before, _ = await table_state()
+    s = PgVectorStore(
+        PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2, backfill_batch_size=1
+    )
     try:
         await s.open()
-        [hit] = await s.search_keyword("backoff", Principal(user_id="x"), 5)
-        assert hit.chunk.id == "old"
+        # open() added the column without rewriting the table (same physical file).
+        assert (await table_state())[0] == filenode_before
+        # New writes are searchable immediately, before background maintenance runs.
+        await s.upsert([chunk("new", "d2", "fresh backoff row", ACL(public=True))])
+        await s.wait_for_maintenance()
+        hits = await s.search_keyword("backoff", Principal(user_id="x"), 5)
+        assert {h.chunk.id for h in hits} == {"old", "new"}  # legacy row backfilled
+        assert (await table_state())[1] is True  # index built CONCURRENTLY and valid
         await s.close()
 
         other = PgVectorStore(
@@ -285,3 +310,25 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
     finally:
         with connect(PG_URL, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def test_open_fails_fast_instead_of_queueing_behind_a_lock(store) -> None:  # type: ignore[no-untyped-def]
+    import time
+
+    from psycopg import AsyncConnection, errors, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL) as blocker:
+        await blocker.execute(
+            sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(sql.Identifier(store.table))
+        )
+        other = PgVectorStore(
+            PG_URL, HashEmbedder(dimensions=64), table=store.table, lock_timeout="500ms"
+        )
+        started = time.monotonic()
+        with pytest.raises(errors.LockNotAvailable):
+            await other.open()
+        assert time.monotonic() - started < 5
+        await blocker.rollback()

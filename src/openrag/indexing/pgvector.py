@@ -1,16 +1,22 @@
 """PostgreSQL + pgvector chunk store, with Postgres full-text search on the same table.
 
-Each chunk is one row holding its text, metadata, ACL, embedding and a generated
-`tsvector`. Vector search (``search``) and keyword search (``search_keyword``, or the
+Each chunk is one row holding its text, metadata, ACL, embedding and a `tsvector`.
+Vector search (``search``) and keyword search (``search_keyword``, or the
 ``keyword_searcher()`` adapter) read the same rows, so a chunk is written once.
 Permissions are enforced in the SQL WHERE clause, so rows the caller cannot see are never
 returned.
+
+Startup (``open()``) only runs fast, metadata-only DDL with a short lock timeout. Slow
+work on existing data (filling in `tsv` for older rows, building the full-text index) runs
+in the background afterwards, without blocking reads or writes; until it finishes, older
+rows are simply not found by keyword search.
 
 Requires the `postgres` extra: pip install "openrag[postgres]".
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from typing import Any
@@ -31,6 +37,9 @@ except ImportError as exc:  # pragma: no cover
 
 log = logging.getLogger(__name__)
 
+# Only statements that are instant on an existing table: IF NOT EXISTS no-ops, or (for
+# tables created before full-text search) adding a nullable column, which does not
+# rewrite the table. The full-text index is built later, CONCURRENTLY.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS {table} (
     id           text PRIMARY KEY,
@@ -44,19 +53,26 @@ CREATE TABLE IF NOT EXISTS {table} (
     acl_users    text[] NOT NULL DEFAULT '{{}}',
     acl_groups   text[] NOT NULL DEFAULT '{{}}',
     embedding    vector({dim}) NOT NULL,
+    tsv          tsvector,
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
--- Adds full-text search to tables created before it existed (a one-time table rewrite).
-ALTER TABLE {table} ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (
-    setweight(to_tsvector({ts_config}::regconfig, coalesce(metadata->>'breadcrumb', '')), 'A')
-    || setweight(to_tsvector({ts_config}::regconfig, content), 'B')
-) STORED;
+ALTER TABLE {table} ADD COLUMN IF NOT EXISTS tsv tsvector;
 CREATE INDEX IF NOT EXISTS {doc_idx} ON {table} (document_id);
 CREATE INDEX IF NOT EXISTS {users_idx} ON {table} USING gin (acl_users);
 CREATE INDEX IF NOT EXISTS {groups_idx} ON {table} USING gin (acl_groups);
 CREATE INDEX IF NOT EXISTS {hnsw_idx} ON {table} USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX IF NOT EXISTS {tsv_idx} ON {table} USING gin (tsv);
 """
+
+# Heading breadcrumb weighted above body text. {metadata} and {content} are columns
+# (backfill) or query parameters (upsert).
+_TSV_EXPR = (
+    "setweight(to_tsvector({cfg}::regconfig, coalesce(({metadata})->>'breadcrumb', '')), 'A')"
+    " || setweight(to_tsvector({cfg}::regconfig, {content}), 'B')"
+)
+
+# The text search config a table's tsv values were built with is recorded as a comment
+# on the column, so a later config change is detected instead of silently mixing stemmers.
+_CONFIG_MARKER = "openrag:text_search_config="
 
 _ACL_CLAUSE = """(acl_public
        OR %(user)s = ANY (acl_users)
@@ -70,7 +86,8 @@ class PgVectorStore:
     """Chunk store backed by a pgvector table with an HNSW cosine index.
 
     Call ``open()`` before use and ``close()`` when done (the API does this on startup
-    and shutdown). ``open()`` creates the extension, table and indexes if missing.
+    and shutdown). ``open()`` creates the extension, table and indexes if missing, then
+    starts background maintenance; ``wait_for_maintenance()`` waits for it.
     """
 
     def __init__(
@@ -82,15 +99,20 @@ class PgVectorStore:
         max_pool_size: int = 10,
         ef_search: int = 100,
         text_search_config: str = "english",
+        lock_timeout: str = "5s",
+        backfill_batch_size: int = 1000,
     ) -> None:
         self.dsn = dsn
         self.text_search_config = text_search_config
         self.embedder = embedder
         self.table = table
         self.ef_search = ef_search
+        self.lock_timeout = lock_timeout
+        self.backfill_batch_size = backfill_batch_size
         self._min, self._max = min_pool_size, max_pool_size
         self._pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
         self._iterative_scan = False
+        self._maintenance: asyncio.Task[None] | None = None
 
     # -- lifecycle -----------------------------------------------------------------
 
@@ -106,11 +128,21 @@ class PgVectorStore:
             open=False,
         )
         await self._pool.open(wait=True)
+        self._maintenance = asyncio.create_task(self._maintain_fulltext())
 
     async def close(self) -> None:
+        if self._maintenance is not None:
+            self._maintenance.cancel()
+            await asyncio.gather(self._maintenance, return_exceptions=True)
+            self._maintenance = None
         if self._pool is not None:
             await self._pool.close()
             self._pool = None
+
+    async def wait_for_maintenance(self) -> None:
+        """Wait until older rows are searchable by keyword and the index is built."""
+        if self._maintenance is not None:
+            await asyncio.shield(self._maintenance)
 
     async def _configure(self, conn: AsyncConnection[Any]) -> None:
         await register_vector_async(conn)
@@ -122,10 +154,19 @@ class PgVectorStore:
             await conn.execute("SET hnsw.iterative_scan = relaxed_order")
         await conn.commit()
 
+    def _tsv_expr(self, metadata: sql.Composable, content: sql.Composable) -> sql.Composed:
+        return sql.SQL(_TSV_EXPR).format(
+            cfg=sql.Literal(self.text_search_config), metadata=metadata, content=content
+        )
+
     async def _ensure_schema(self) -> None:
         dim = self.embedder.dimensions
         t = self.table
         async with await AsyncConnection.connect(self.dsn, autocommit=True) as conn:
+            # Never queue behind long-running queries holding the table: fail fast instead.
+            await conn.execute(
+                sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout))
+            )
             await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             row = await (
                 await conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
@@ -133,52 +174,111 @@ class PgVectorStore:
             version = tuple(int(p) for p in row[0].split(".")[:2]) if row else (0, 0)
             self._iterative_scan = version >= (0, 8)
 
-            existing = await (
-                await conn.execute(
-                    "SELECT atttypmod FROM pg_attribute "
-                    "WHERE attrelid = to_regclass(quote_ident(%s)) AND attname = 'embedding'",
-                    (t,),
-                )
-            ).fetchone()
-            if existing and existing[0] != dim:
-                raise ValueError(
-                    f"Table {t} stores {existing[0]}-dimension embeddings but the configured "
-                    f"embedder produces {dim}. Use a different table or re-index."
-                )
-
-            existing_tsv = await (
-                await conn.execute(
-                    "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d "
-                    "JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum "
-                    "WHERE d.adrelid = to_regclass(quote_ident(%s)) AND a.attname = 'tsv'",
-                    (t,),
-                )
-            ).fetchone()
-            # Postgres stores the config by OID and prints its canonical name (e.g.
-            # "English" and "pg_catalog.english" both print as 'english'), so compare
-            # canonical names, not what the user typed. Also fails fast on unknown configs.
-            canonical = await (
+            # Canonical name: "English" and "pg_catalog.english" are both 'english'.
+            # Also fails fast on configs that don't exist.
+            canonical_row = await (
                 await conn.execute("SELECT %s::regconfig::text", (self.text_search_config,))
             ).fetchone()
-            assert canonical is not None
-            if existing_tsv and f"'{canonical[0]}'::regconfig" not in existing_tsv[0]:
+            assert canonical_row is not None
+            canonical = canonical_row[0]
+
+            # quote_ident: the table is created with a quoted identifier, so mixed-case
+            # names must be looked up quoted too.
+            columns = {
+                r[0]: r[1:]
+                for r in await (
+                    await conn.execute(
+                        "SELECT attname, atttypmod, attgenerated, "
+                        "col_description(attrelid, attnum) FROM pg_attribute "
+                        "WHERE attrelid = to_regclass(quote_ident(%s)) "
+                        "AND attname IN ('embedding', 'tsv') AND NOT attisdropped",
+                        (t,),
+                    )
+                ).fetchall()
+            }
+            if "embedding" in columns and columns["embedding"][0] != dim:
                 raise ValueError(
-                    f"Table {t} was built with a different text search config than "
-                    f"'{self.text_search_config}'. Use a different table or re-index."
+                    f"Table {t} stores {columns['embedding'][0]}-dimension embeddings but the "
+                    f"configured embedder produces {dim}. Use a different table or re-index."
+                )
+            if "tsv" in columns:
+                _, generated, comment = columns["tsv"]
+                if generated:
+                    raise ValueError(
+                        f"Table {t} has a generated tsv column from a pre-release build. Run: "
+                        f'ALTER TABLE "{t}" ALTER COLUMN tsv DROP EXPRESSION'
+                    )
+                stored = (comment or "").removeprefix(_CONFIG_MARKER) or None
+                if stored is not None and stored != canonical:
+                    raise ValueError(
+                        f"Table {t} was built with text search config '{stored}', not "
+                        f"'{canonical}'. Use a different table or re-index."
+                    )
+
+            async with conn.transaction():
+                await conn.execute(
+                    sql.SQL(_SCHEMA).format(
+                        table=sql.Identifier(t),
+                        dim=sql.Literal(dim),
+                        doc_idx=sql.Identifier(f"{t}_document_id_idx"),
+                        users_idx=sql.Identifier(f"{t}_acl_users_idx"),
+                        groups_idx=sql.Identifier(f"{t}_acl_groups_idx"),
+                        hnsw_idx=sql.Identifier(f"{t}_embedding_hnsw_idx"),
+                    )
+                )
+                await conn.execute(
+                    sql.SQL("COMMENT ON COLUMN {}.tsv IS {}").format(
+                        sql.Identifier(t), sql.Literal(_CONFIG_MARKER + canonical)
+                    )
                 )
 
-            await conn.execute(
-                sql.SQL(_SCHEMA).format(
-                    table=sql.Identifier(t),
-                    dim=sql.Literal(dim),
-                    doc_idx=sql.Identifier(f"{t}_document_id_idx"),
-                    users_idx=sql.Identifier(f"{t}_acl_users_idx"),
-                    groups_idx=sql.Identifier(f"{t}_acl_groups_idx"),
-                    hnsw_idx=sql.Identifier(f"{t}_embedding_hnsw_idx"),
-                    tsv_idx=sql.Identifier(f"{t}_tsv_idx"),
-                    ts_config=sql.Literal(self.text_search_config),
-                )
+    async def _maintain_fulltext(self) -> None:
+        """Fill in tsv for rows written before full-text search existed, in small
+        batches, then build the full-text index without blocking writes."""
+        t = sql.Identifier(self.table)
+        idx_name = f"{self.table}_tsv_idx"
+        try:
+            backfill = sql.SQL(
+                "UPDATE {t} SET tsv = {expr} WHERE id IN "
+                "(SELECT id FROM {t} WHERE tsv IS NULL LIMIT %s FOR UPDATE SKIP LOCKED)"
+            ).format(
+                t=t, expr=self._tsv_expr(sql.Identifier("metadata"), sql.Identifier("content"))
             )
+            total = 0
+            while True:
+                async with self.pool.connection() as conn:
+                    cur = await conn.execute(backfill, (self.backfill_batch_size,))
+                if cur.rowcount <= 0:
+                    break
+                total += cur.rowcount
+            if total:
+                log.info("full-text backfill of %s: %d rows", self.table, total)
+
+            # CREATE INDEX CONCURRENTLY can't run in a transaction, so use an autocommit
+            # connection. A previous interrupted build leaves an INVALID index: rebuild it.
+            async with await AsyncConnection.connect(self.dsn, autocommit=True) as conn:
+                row = await (
+                    await conn.execute(
+                        "SELECT indisvalid FROM pg_index "
+                        "WHERE indexrelid = to_regclass(quote_ident(%s))",
+                        (idx_name,),
+                    )
+                ).fetchone()
+                if row and not row[0]:
+                    await conn.execute(
+                        sql.SQL("DROP INDEX CONCURRENTLY {}").format(sql.Identifier(idx_name))
+                    )
+                if not row or not row[0]:
+                    await conn.execute(
+                        sql.SQL(
+                            "CREATE INDEX CONCURRENTLY IF NOT EXISTS {} ON {} USING gin (tsv)"
+                        ).format(sql.Identifier(idx_name), t)
+                    )
+                    log.info("built full-text index %s", idx_name)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("full-text maintenance of %s failed; retried on next start", self.table)
 
     @property
     def pool(self) -> AsyncConnectionPool[AsyncConnection[Any]]:
@@ -195,17 +295,20 @@ class PgVectorStore:
         query = sql.SQL(
             """
             INSERT INTO {table} (id, document_id, position, parent_id, content, metadata,
-                                 entities, acl_public, acl_users, acl_groups, embedding)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 entities, acl_public, acl_users, acl_groups, embedding, tsv)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, {tsv})
             ON CONFLICT (id) DO UPDATE SET
                 document_id = EXCLUDED.document_id, position = EXCLUDED.position,
                 parent_id = EXCLUDED.parent_id, content = EXCLUDED.content,
                 metadata = EXCLUDED.metadata, entities = EXCLUDED.entities,
                 acl_public = EXCLUDED.acl_public, acl_users = EXCLUDED.acl_users,
                 acl_groups = EXCLUDED.acl_groups, embedding = EXCLUDED.embedding,
-                updated_at = now()
+                tsv = EXCLUDED.tsv, updated_at = now()
             """
-        ).format(table=sql.Identifier(self.table))
+        ).format(
+            table=sql.Identifier(self.table),
+            tsv=self._tsv_expr(sql.SQL("%s::jsonb"), sql.SQL("%s")),
+        )
         rows = [
             (
                 c.id,
@@ -219,6 +322,8 @@ class PgVectorStore:
                 sorted(c.acl.users),
                 sorted(c.acl.groups),
                 _vector(v),
+                Jsonb(c.metadata),  # inputs to the tsv expression
+                c.content,
             )
             for c, v in zip(chunks, vectors, strict=True)
         ]
