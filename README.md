@@ -462,6 +462,9 @@ OpenRAG/
 │   ├── docker-compose.yml
 │   └── Dockerfile
 ├── docs/
+├── specs/                   # Spec Kit feature specs (spec.md, plan.md, tasks.md)
+├── .specify/                # Spec Kit templates, scripts and constitution
+├── .claude/skills/          # Spec Kit skills for Claude Code
 ├── .github/workflows/ci.yml
 ├── openrag.yaml.example
 ├── .env.example
@@ -499,6 +502,27 @@ OpenRAG/
 - [ ] Slack / Teams bot, IDE extension, MCP server
 - [ ] Python & TypeScript SDKs
 - [ ] Connector marketplace
+
+---
+
+## Development Workflow (spec-driven)
+
+OpenRAG is built with [Spec Kit](https://github.com/github/spec-kit) and tracked on the
+[OpenRAG project board](https://github.com/users/iimranahmed/projects/1). Project rules
+live in [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+
+| Board column | Step | In Claude Code |
+|---|---|---|
+| **Backlog** | An issue describes the need | — |
+| **Spec** | Write `specs/NNN-feature/spec.md` (what & why, acceptance criteria) | `/speckit-specify`, `/speckit-clarify` |
+| **Planned** | Technical plan and task list, checked against the constitution | `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze` |
+| **In progress** | Implement on a feature branch, test-first | `/speckit-implement` |
+| **In review** | Pull request with `Closes #N`; CI and code review clean | — |
+| **Done** | Merged (moved automatically) | — |
+
+Setup for contributors: install [uv](https://docs.astral.sh/uv/), then
+`uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@v1.5.1`.
+The Spec Kit skills are already in `.claude/skills/`.
 
 ---
 
