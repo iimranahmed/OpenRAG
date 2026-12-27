@@ -12,8 +12,11 @@ from openrag import __version__
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.core.config import SourceConfig, load_config
+from openrag.core.interfaces import ChunkStore
 from openrag.core.models import Principal, SourceType
-from openrag.indexing import InMemoryKeywordStore
+from openrag.embeddings import HashEmbedder
+from openrag.indexing import InMemoryKeywordStore, InMemoryVectorStore
+from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import ingest
 
 app = typer.Typer(help="OpenRAG: permission-aware RAG over your organization's knowledge.")
@@ -47,18 +50,19 @@ def search(
     source_type: SourceType = SourceType.FILES,
     top_k: int = 5,
 ) -> None:
-    """Index a local directory in memory and run a keyword search over it (dev tool)."""
+    """Index a local directory in memory and run a hybrid search over it (dev tool)."""
 
     async def run() -> None:
-        store = InMemoryKeywordStore()
+        stores: list[ChunkStore] = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
         conn = build_connector(
             SourceConfig(type=source_type, name=path.name, options={"path": str(path)})
         )
-        result = await ingest(conn, TextChunker(), [store])
+        result = await ingest(conn, TextChunker(), stores)
         typer.echo(f"indexed {result.documents} documents / {result.chunks} chunks\n")
-        for hit in await store.search(query, Principal(user_id="cli"), top_k):
+        retriever = HybridRetriever(stores)
+        for hit in await retriever.search(query, Principal(user_id="cli"), top_k):
             crumb = hit.chunk.metadata.get("breadcrumb", hit.chunk.document_id)
-            typer.echo(f"[{hit.score:.2f}] {crumb}\n    {hit.chunk.content[:160]!r}\n")
+            typer.echo(f"[{hit.score:.4f}] {crumb}\n    {hit.chunk.content[:160]!r}\n")
 
     asyncio.run(run())
 

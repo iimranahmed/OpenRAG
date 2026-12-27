@@ -23,10 +23,20 @@ class ModelConfig(BaseModel):
     batch_size: int = 64
 
 
+class EmbeddingConfig(ModelConfig):
+    provider: str = "hash"  # hash (offline, dev only) | openai (any OpenAI-compatible API)
+    model: str = "hash"
+    dimensions: int = 256
+    base_url: str = "https://api.openai.com/v1"
+    api_key_env: str = "OPENAI_API_KEY"
+    send_dimensions: bool = True  # set false for models/servers that reject `dimensions`
+
+
 class StoreConfig(BaseModel):
     type: str
     url: str = ""
     enabled: bool = True
+    table: str = "openrag_chunks"
 
 
 class RetrievalConfig(BaseModel):
@@ -46,7 +56,7 @@ class SourceConfig(BaseModel):
 
 class OpenRAGConfig(BaseModel):
     llm: ModelConfig = ModelConfig(provider="anthropic", model="claude-sonnet-5-5")
-    embeddings: ModelConfig = ModelConfig(provider="openai", model="text-embedding-3-large")
+    embeddings: EmbeddingConfig = EmbeddingConfig()
     reranker: ModelConfig | None = None
     vector_store: StoreConfig = StoreConfig(type="memory")
     keyword_store: StoreConfig = StoreConfig(type="memory")

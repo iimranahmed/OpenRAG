@@ -1,11 +1,14 @@
 """HTTP API.
 
-Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers and the
-index is in memory. Real SSO and persistent stores replace these in Phase 2.
+Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers, and sync
+cursors live in memory (a restart triggers a full, idempotent re-sync). Real SSO and
+persisted sync state replace these in Phase 2.
 """
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -16,7 +19,8 @@ from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.core.config import OpenRAGConfig, load_config
 from openrag.core.models import Principal, ScoredChunk
-from openrag.indexing import InMemoryKeywordStore
+from openrag.indexing.factory import build_stores
+from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import SyncResult, ingest
 
 
@@ -46,9 +50,25 @@ def principal(
 
 
 def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
-    app = FastAPI(title="OpenRAG", version=__version__)
-    app.state.config = config or load_config()
-    app.state.store = InMemoryKeywordStore()
+    config = config or load_config()
+    stores = build_stores(config)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        for store in stores:
+            if hasattr(store, "open"):
+                await store.open()
+        try:
+            yield
+        finally:
+            for store in stores:
+                if hasattr(store, "close"):
+                    await store.close()
+
+    app = FastAPI(title="OpenRAG", version=__version__, lifespan=lifespan)
+    app.state.config = config
+    app.state.stores = stores
+    app.state.retriever = HybridRetriever(stores, config.retrieval.top_k)
     app.state.cursors = {}
 
     def cfg(request: Request) -> OpenRAGConfig:
@@ -73,7 +93,7 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
         try:
             connector = build_connector(source)
             since = None if full else request.app.state.cursors.get(name)
-            result = await ingest(connector, TextChunker(), [request.app.state.store], since)
+            result = await ingest(connector, TextChunker(), request.app.state.stores, since)
         except NotImplementedError as exc:
             raise HTTPException(501, str(exc)) from exc
         request.app.state.cursors[name] = result.cursor
@@ -83,7 +103,7 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
     async def search(
         body: SearchRequest, request: Request, who: Annotated[Principal, Depends(principal)]
     ) -> list[ScoredChunk]:
-        return await request.app.state.store.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
+        return await request.app.state.retriever.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
 
     @app.post("/v1/query")
     async def query(body: QueryRequest) -> None:

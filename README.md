@@ -257,8 +257,9 @@ make install
 cp .env.example .env
 cp openrag.yaml.example openrag.yaml   # edit sources and providers
 
-# 4. Run the checks
+# 4. Run the checks (test-integration starts a throwaway pgvector container)
 make test lint typecheck
+make test-integration
 
 # 5. Start the API (http://localhost:8000/docs)
 make api
@@ -292,9 +293,12 @@ docker compose -f deploy/docker-compose.yml --profile graph up -d   # + Neo4j
 | Connectors: local files, local Git repo (tracked files) with incremental sync | ✅ |
 | Connectors: Jira, Confluence, databases | 🚧 stubs (return HTTP 501) |
 | Heading-aware text chunking with breadcrumbs | ✅ |
-| ACL-filtered BM25 search (in-memory dev store), Reciprocal Rank Fusion | ✅ |
+| **pgvector store**: HNSW cosine index, ACL filter in SQL, idempotent upserts | ✅ |
+| Hybrid search: keyword + vector fused with Reciprocal Rank Fusion | ✅ |
+| Embeddings: any OpenAI-compatible API, or an offline hashing embedder for dev | ✅ |
+| In-memory keyword (BM25) and vector stores for dev/tests | ✅ |
 | API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
-| Vector search, reranking, answer generation (`/v1/query`), SSO | 🚧 planned |
+| OpenSearch keyword store, reranking, answer generation (`/v1/query`), SSO | 🚧 planned |
 
 > In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
 > headers and the index lives in memory. **Do not expose this to untrusted networks.**
@@ -312,8 +316,9 @@ llm:
   temperature: 0.1
 
 embeddings:
-  provider: openai               # or local: bge, e5, nomic, ...
+  provider: openai               # any OpenAI-compatible API; "hash" for offline dev
   model: text-embedding-3-large
+  dimensions: 3072
   batch_size: 128
 
 reranker:
@@ -321,8 +326,9 @@ reranker:
   model: bge-reranker-v2-m3
 
 vector_store:
-  type: pgvector                 # pgvector | qdrant | weaviate | milvus
+  type: pgvector                 # pgvector | memory (qdrant, weaviate, milvus planned)
   url: ${VECTOR_STORE_URL}
+  table: openrag_chunks
 
 keyword_store:
   type: opensearch
@@ -427,7 +433,8 @@ OpenRAG/
 │   ├── connectors/          # files, git, jira, confluence, database + registry
 │   ├── parsers/             # PDF, Office, HTML, code (Tree-sitter)
 │   ├── chunking/            # Source-aware chunkers
-│   ├── indexing/            # Vector, keyword & graph stores
+│   ├── embeddings/          # Embedding model adapters
+│   ├── indexing/            # pgvector, keyword & graph stores
 │   ├── retrieval/           # Hybrid search, fusion, reranking, graph, text-to-SQL
 │   ├── generation/          # Prompting, synthesis, citations, groundedness
 │   ├── security/            # AuthN/Z, ACL sync, PII redaction

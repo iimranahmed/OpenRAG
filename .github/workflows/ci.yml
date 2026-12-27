@@ -8,6 +8,16 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      OPENRAG_TEST_PG_URL: postgresql://postgres:test@localhost:5432/postgres
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]

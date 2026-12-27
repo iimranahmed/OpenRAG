@@ -5,21 +5,28 @@ llm:
   temperature: 0.1
 
 embeddings:
-  provider: openai
-  model: text-embedding-3-large
-  batch_size: 128
+  # "hash" works offline with no API key but only matches words, not meaning (dev only).
+  provider: hash
+  dimensions: 256
+  # Any OpenAI-compatible endpoint (OpenAI, Azure, Ollama, vLLM, ...):
+  # provider: openai
+  # model: text-embedding-3-small
+  # dimensions: 1536
+  # base_url: https://api.openai.com/v1
+  # api_key_env: OPENAI_API_KEY
+  # batch_size: 128
 
 reranker:
   provider: local
   model: bge-reranker-v2-m3
 
 vector_store:
-  type: pgvector
+  type: pgvector               # pgvector | memory
   url: ${VECTOR_STORE_URL}
+  table: openrag_chunks        # changing embedding dimensions requires a new table
 
 keyword_store:
-  type: opensearch
-  url: ${OPENSEARCH_URL}
+  type: memory                 # opensearch planned
 
 graph_store:
   enabled: false

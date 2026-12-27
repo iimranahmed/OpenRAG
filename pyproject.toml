@@ -19,13 +19,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-postgres = ["psycopg[binary]>=3.2", "pgvector>=0.3"]
+postgres = ["psycopg[binary,pool]>=3.2", "pgvector>=0.3", "numpy>=1.26"]
 opensearch = ["opensearch-py>=2.6"]
 graph = ["neo4j>=5.20"]
 pdf = ["pypdf>=4.2"]
 code = ["tree-sitter>=0.22"]
 atlassian = ["atlassian-python-api>=3.41"]
-dev = ["pytest>=8.2", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10"]
+dev = ["openrag[postgres]", "pytest>=8.2", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10"]
 
 [project.scripts]
 openrag = "openrag.cli:app"
@@ -37,6 +37,7 @@ packages = ["src/openrag"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: needs external services (e.g. OPENRAG_TEST_PG_URL)"]
 
 [tool.ruff]
 line-length = 100
