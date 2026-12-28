@@ -468,6 +468,8 @@ OpenRAG/
 │   ├── docker-compose.yml
 │   └── Dockerfile
 ├── docs/
+│   ├── adr/                  # Architecture Decision Records
+│   └── connectors/
 ├── .github/workflows/ci.yml
 ├── openrag.yaml.example
 ├── .env.example
@@ -518,6 +520,11 @@ Contributions are welcome! To get started:
 4. Open a pull request describing the change and its motivation.
 
 New connectors are a great first contribution — see [`docs/connectors/writing-a-connector.md`](docs/connectors/writing-a-connector.md).
+
+The reasons behind the main design choices (pgvector, permissions in the query, rank
+fusion, full-text search, check-only startup) are recorded in
+[`docs/adr/`](docs/adr/README.md). Read them before changing those areas, and add an ADR
+for any new project-wide decision.
 
 ---
 
