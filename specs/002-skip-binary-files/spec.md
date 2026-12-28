@@ -120,8 +120,8 @@ skipped with its reason.
 - **FR-003**: A file that cannot be read (missing, permission denied, other read error)
   MUST be skipped, and the sync of the remaining files MUST continue.
 - **FR-004**: No skipped or unreadable file may cause the sync of its source to fail;
-  a sync fails only for problems affecting the whole source (e.g. the source folder
-  does not exist).
+  a sync fails only for problems affecting the whole source (e.g. a git source whose
+  repository can't be listed).
 - **FR-005**: Indexed content MUST never contain NUL characters, whatever its source
   file contained.
 - **FR-006**: The sync result MUST report the number of skipped files and list their
@@ -167,3 +167,6 @@ skipped with its reason.
 - Skipped files are reported per sync; there is no persistent record of them (sync
   state persistence is #5).
 - Removing chunks of files that became binary or were deleted is out of scope (#6).
+- A files source whose folder does not exist currently syncs 0 documents without an
+  error (a git source fails). That existing behaviour is unchanged here and worth its
+  own issue.
