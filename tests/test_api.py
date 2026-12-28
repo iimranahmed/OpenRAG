@@ -38,7 +38,8 @@ def test_unknown_and_unimplemented(docs_dir: Path) -> None:
     c = client(docs_dir)
     assert c.post("/v1/sources/nope/sync").status_code == 404
     assert c.post("/v1/sources/jira/sync").status_code == 501
-    assert c.post("/v1/query", json={"question": "hi"}).status_code == 501
+    # Without a configured model, /v1/query explains itself (spec 003 FR-012).
+    assert c.post("/v1/query", json={"question": "hi"}).status_code == 503
 
 
 def test_restricted_source_through_the_api(two_sources: tuple[Path, Path]) -> None:
@@ -169,3 +170,36 @@ def test_sync_response_lists_skipped_files(tmp_path: Path) -> None:
     assert body["documents"] == 1
     assert body["skipped_count"] == 1
     assert body["skipped"] == [{"path": "logo.png", "reason": "binary"}]
+
+
+def query_app(docs_dir: Path, llm: object) -> TestClient:
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(docs_dir)},
+        access=AccessConfig(public=True),
+    )
+    return TestClient(create_app(OpenRAGConfig(sources=[src]), llm=llm))  # type: ignore[arg-type]
+
+
+def test_query_returns_a_cited_answer(docs_dir: Path) -> None:
+    from conftest import FakeLLM
+
+    with query_app(docs_dir, FakeLLM("Exponential backoff [1].")) as c:
+        c.post("/v1/sources/docs/sync")
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["answer"] == "Exponential backoff [1]."
+    assert body["citations"][0]["id"] == 1
+    assert body["citations"][0]["document_id"] == "docs:payments.md"
+    assert set(body["citations"][0]) == {"id", "document_id", "title", "source", "url"}
+    assert isinstance(body["latency_ms"], int)
+
+
+@pytest.mark.parametrize("question", ["", "   ", "x" * 2001])
+def test_query_rejects_bad_questions(docs_dir: Path, question: str) -> None:
+    from conftest import FakeLLM
+
+    with query_app(docs_dir, FakeLLM()) as c:
+        assert c.post("/v1/query", json={"question": question}).status_code == 422

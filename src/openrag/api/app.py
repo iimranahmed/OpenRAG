@@ -12,14 +12,16 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from openrag import __version__
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import OpenRAGConfig, load_config
-from openrag.core.models import Principal, ScoredChunk
+from openrag.core.interfaces import LLM
+from openrag.core.models import Answer, Principal, ScoredChunk
+from openrag.generation.answerer import Answerer
 from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import SyncResult, ingest
@@ -31,7 +33,10 @@ class SearchRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    question: str = Field(min_length=1)
+    # spec 003, data-model.md QueryRequest.question: 1-2,000 characters after trimming
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ]
     sources: list[str] | None = None
     stream: bool = False
 
@@ -50,7 +55,7 @@ def principal(
     return Principal(user_id=x_openrag_user, groups=groups)
 
 
-def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
+def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> FastAPI:
     config = config or load_config()
     index = build_index(config)
 
@@ -70,6 +75,17 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
     app.state.config = config
     app.state.writers = index.writers
     app.state.retriever = HybridRetriever(index.searchers, config.retrieval.top_k)
+    app.state.answerer = (
+        Answerer(
+            app.state.retriever,
+            llm,
+            {s.name: s.type for s in config.sources},
+            config.generation,
+            candidates=config.retrieval.top_k,
+        )
+        if llm is not None
+        else None
+    )
     app.state.cursors = {}
 
     def cfg(request: Request) -> OpenRAGConfig:
@@ -109,7 +125,12 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
         return await request.app.state.retriever.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
 
     @app.post("/v1/query")
-    async def query(body: QueryRequest) -> None:
-        raise HTTPException(501, "Answer generation is not implemented yet; use /v1/search")
+    async def query(
+        body: QueryRequest, request: Request, who: Annotated[Principal, Depends(principal)]
+    ) -> Answer:
+        answerer: Answerer | None = request.app.state.answerer
+        if answerer is None:
+            raise HTTPException(503, "Language model not configured")
+        return await answerer.answer(body.question, who)
 
     return app
