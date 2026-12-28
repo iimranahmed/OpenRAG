@@ -267,6 +267,22 @@ make api
 
 ### Try it
 
+**In the browser** (after `make up` or `make api`): open the interactive API page at
+**http://localhost:8000/docs**.
+
+1. Expand **POST /v1/sources/{name}/sync**, click **Try it out**, enter `local-docs`
+   (a source name from `openrag.yaml`) and click **Execute**.
+2. Expand **POST /v1/search**, click **Try it out**, set the request body to
+   `{"query": "retry policy"}` and click **Execute**. Results show each chunk's text,
+   its `breadcrumb` (file › heading) and score.
+3. Optional: fill in **x-openrag-user** / **x-openrag-groups** (e.g. `alice` / `eng`) to
+   see permission filtering. These are dev-mode headers, not authentication.
+
+This is the API's developer page, not an end-user search UI; that is planned in
+[#12](https://github.com/iimranahmed/OpenRAG/issues/12).
+
+**From the command line:**
+
 ```bash
 # Index a local folder in memory and run a hybrid search over it (no database needed)
 .venv/bin/openrag search "retry policy" --path ./docs
