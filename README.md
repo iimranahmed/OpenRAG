@@ -538,13 +538,16 @@ before running `/speckit-plan`, `/speckit-tasks` or `/speckit-implement`:
 
 ```bash
 git switch 003-git-connector-acl
-export SPECIFY_FEATURE_DIRECTORY=specs/003-git-connector-acl   # also saved to feature.json
-# or set it directly:
 echo '{"feature_directory": "specs/003-git-connector-acl"}' > .specify/feature.json
 ```
 
 Otherwise the commands fail with `Feature directory not found` (fresh clone) or quietly
 use the previous feature's directory (after switching).
+
+Don't `export SPECIFY_FEATURE_DIRECTORY`: it overrides `feature.json` for as long as the
+shell lives (and rewrites it to match), so later commands, including a new
+`/speckit-specify`, would keep using the old feature. If it is set, run
+`unset SPECIFY_FEATURE_DIRECTORY` before switching or starting a feature.
 
 ---
 

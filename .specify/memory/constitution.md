@@ -71,9 +71,11 @@ fallbacks.
 2. **Branch, then specify:** start from an up-to-date `main`. `/speckit-specify` first
    creates the feature branch `NNN-short-name` (Spec Kit git extension, `before_specify`
    hook), then writes `specs/NNN-feature/spec.md` on it — what and why, with acceptance
-   criteria, no implementation. `/speckit-clarify` resolves open questions. Spec, plan,
-   tasks and code all live on that one branch; nothing is written on `main`. Link the
-   spec in the issue's **Spec** field; card moves to **Spec**.
+   criteria, no implementation. The spec folder MUST reuse the branch's number and name
+   (branch `002-b` → `specs/002-b/`), even if `specs/` on this branch suggests a lower
+   number: other features may still be unmerged. `/speckit-clarify` resolves open
+   questions. Spec, plan, tasks and code all live on that one branch; nothing is
+   written on `main`. Link the spec in the issue's **Spec** field; card moves to **Spec**.
 3. **Plan:** `/speckit-plan` and `/speckit-tasks` produce `plan.md` and `tasks.md` (with
    test tasks, Principle III), checked against this constitution (`/speckit-analyze`
    recommended). Card moves to **Planned**.
@@ -91,4 +93,4 @@ justification. Amendments are made by pull request that updates this file and it
 version (MAJOR: principle removed or redefined; MINOR: principle or section added;
 PATCH: wording), together with any templates or docs they affect.
 
-**Version**: 0.2.0 (draft) | **Ratified**: _pending review_ | **Last Amended**: 2026-12-28
+**Version**: 0.2.1 (draft) | **Ratified**: _pending review_ | **Last Amended**: 2026-12-28
