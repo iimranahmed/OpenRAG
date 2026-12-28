@@ -81,11 +81,18 @@ class FilesConnector:
         latest = since_ts
         self._skipped = []
         for path in self._paths():
-            mtime = path.stat().st_mtime
-            if mtime <= since_ts:
-                continue
             rel = path.relative_to(self.root).as_posix()
-            data = path.read_bytes()
+            # One bad file never fails the sync (spec 002 FR-003/FR-004, research R3).
+            # An unreadable file doesn't advance the cursor, so it's retried next time:
+            # fixing its permissions doesn't change its mtime (research R4).
+            try:
+                mtime = path.stat().st_mtime
+                if mtime <= since_ts:
+                    continue
+                data = path.read_bytes()
+            except OSError as exc:
+                self._skip(rel, "unreadable", f": {exc.strerror or exc}")
+                continue
             latest = max(latest, mtime)
             # Binary content (spec 002, research R1): a NUL byte anywhere. This also
             # guarantees no NUL reaches the store, which Postgres rejects.
