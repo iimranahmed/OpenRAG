@@ -1,0 +1,92 @@
+"""Claude via the official Anthropic SDK (spec 003, research R2).
+
+- Credentials are resolved by the SDK when the first request is made
+  (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile), so creating
+  this adapter never contacts anything and a missing key only affects /v1/query.
+- No `temperature`: current Claude models reject non-default sampling values, and the
+  SDK no longer accepts the parameter. Depth is set with `output_config.effort`.
+- Server-side refusal fallbacks are on by default (`llm.fallbacks`).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from openrag.core.config import LLMConfig
+from openrag.generation.errors import LLMNotConfigured, LLMRefused, LLMTimeout, LLMUnavailable
+
+if TYPE_CHECKING:
+    from anthropic import AsyncAnthropic
+
+_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+_NOT_CONFIGURED = "Language model not configured: set ANTHROPIC_API_KEY (or run `ant auth login`)"
+_BUSY_STATUSES = {429, 503, 529}
+
+
+class AnthropicLLM:
+    def __init__(self, config: LLMConfig, client: AsyncAnthropic | Any | None = None) -> None:
+        self.config = config
+        self._client = client
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            try:
+                from anthropic import AsyncAnthropic
+            except ImportError as exc:  # optional extra
+                raise LLMNotConfigured(
+                    "Language model not configured: install the Anthropic SDK "
+                    '(pip install "openrag[anthropic]")'
+                ) from exc
+            self._client = AsyncAnthropic(
+                timeout=self.config.timeout_seconds, max_retries=self.config.max_retries
+            )
+        return self._client
+
+    async def complete(self, system: str, prompt: str) -> str:
+        import anthropic
+
+        client = self._get_client()
+        kwargs: dict[str, Any] = {
+            "model": self.config.model,
+            "max_tokens": self.config.max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": prompt}],
+            "output_config": {"effort": self.config.effort},
+        }
+        if self.config.fallbacks:
+            kwargs["betas"] = [_FALLBACK_BETA]
+            kwargs["fallbacks"] = "default"
+        try:
+            response = await client.beta.messages.create(**kwargs)
+        except TypeError as exc:  # raised by the SDK, before any request, without credentials
+            if "authentication" in str(exc).lower():
+                raise LLMNotConfigured(_NOT_CONFIGURED) from None
+            raise
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+            raise LLMNotConfigured(
+                "Language model not configured: the Anthropic credentials were rejected"
+            ) from None
+        except anthropic.RateLimitError:
+            raise LLMUnavailable(
+                "The language model provider is busy; try again", busy=True
+            ) from None
+        except anthropic.APITimeoutError:  # before APIConnectionError, its base class
+            raise LLMTimeout("The language model did not respond in time") from None
+        except anthropic.APIConnectionError:
+            raise LLMUnavailable("The language model provider could not be reached") from None
+        except anthropic.APIStatusError as exc:
+            busy = exc.status_code in _BUSY_STATUSES
+            raise LLMUnavailable(
+                "The language model provider is busy; try again"
+                if busy
+                else "The language model provider failed; try again",
+                busy=busy,
+            ) from None
+        if response.stop_reason == "refusal":
+            raise LLMRefused("The language model declined to answer this question.")
+        return "".join(block.text for block in response.content if block.type == "text")
+
+    async def close(self) -> None:
+        close = getattr(self._client, "close", None)
+        if callable(close):
+            await close()

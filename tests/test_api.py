@@ -38,8 +38,8 @@ def test_unknown_and_unimplemented(docs_dir: Path) -> None:
     c = client(docs_dir)
     assert c.post("/v1/sources/nope/sync").status_code == 404
     assert c.post("/v1/sources/jira/sync").status_code == 501
-    # Without a configured model, /v1/query explains itself (spec 003 FR-012).
-    assert c.post("/v1/query", json={"question": "hi"}).status_code == 503
+    # Nothing synced yet: nothing to answer from, so no model is needed (spec 003 FR-007).
+    assert c.post("/v1/query", json={"question": "hi"}).status_code == 200
 
 
 def test_restricted_source_through_the_api(two_sources: tuple[Path, Path]) -> None:
@@ -216,3 +216,50 @@ def test_query_with_unknown_source_is_rejected(docs_dir: Path) -> None:
     assert r.status_code == 400
     assert "nope" in r.json()["detail"] and "jira" in r.json()["detail"]
     assert llm.calls == []
+
+
+@pytest.mark.parametrize(
+    ("error_name", "status"),
+    [
+        ("not_configured", 503),
+        ("busy", 503),
+        ("failed", 502),
+        ("timeout", 504),
+        ("refused", 422),
+    ],
+)
+def test_query_maps_model_errors(docs_dir: Path, error_name: str, status: int) -> None:
+    from conftest import FakeLLM
+
+    from openrag.generation.errors import LLMNotConfigured, LLMRefused, LLMTimeout, LLMUnavailable
+
+    error = {
+        "not_configured": LLMNotConfigured("Language model not configured: set ANTHROPIC_API_KEY"),
+        "busy": LLMUnavailable("The language model provider is busy", busy=True),
+        "failed": LLMUnavailable("The language model provider failed"),
+        "timeout": LLMTimeout("The language model did not respond in time"),
+        "refused": LLMRefused("The language model declined to answer this question."),
+    }[error_name]
+    with query_app(docs_dir, FakeLLM(error=error)) as c:
+        c.post("/v1/sources/docs/sync")
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == status
+    assert r.json() == {"detail": str(error)}  # no partial answer
+
+
+def test_app_without_credentials_still_serves_search_and_sync(
+    docs_dir: Path, no_llm_credentials: None
+) -> None:
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(docs_dir)},
+        access=AccessConfig(public=True),
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:  # default: Anthropic
+        assert c.get("/v1/health").status_code == 200
+        assert c.post("/v1/sources/docs/sync").status_code == 200
+        assert c.post("/v1/search", json={"query": "retry policy"}).json()
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == 503
+    assert "ANTHROPIC_API_KEY" in r.json()["detail"]

@@ -22,6 +22,14 @@ from openrag.core.config import OpenRAGConfig, load_config
 from openrag.core.interfaces import LLM
 from openrag.core.models import Answer, Principal, ScoredChunk
 from openrag.generation.answerer import Answerer
+from openrag.generation.errors import (
+    GenerationError,
+    LLMNotConfigured,
+    LLMRefused,
+    LLMTimeout,
+    LLMUnavailable,
+)
+from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import SyncResult, ingest
@@ -55,9 +63,24 @@ def principal(
     return Principal(user_id=x_openrag_user, groups=groups)
 
 
+def _status_for(error: GenerationError) -> int:
+    if isinstance(error, LLMUnavailable):
+        return error.status
+    if isinstance(error, LLMNotConfigured):
+        return 503
+    if isinstance(error, LLMTimeout):
+        return 504
+    if isinstance(error, LLMRefused):
+        return 422
+    return 502
+
+
 def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> FastAPI:
     config = config or load_config()
     index = build_index(config)
+    # Built without contacting the provider; credentials are checked on first use, so
+    # startup, search and sync never depend on them (spec 003 FR-012).
+    llm = llm or build_llm(config.llm)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -70,21 +93,19 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             for store in index.writers:
                 if hasattr(store, "close"):
                     await store.close()
+            if hasattr(llm, "close"):
+                await llm.close()
 
     app = FastAPI(title="OpenRAG", version=__version__, lifespan=lifespan)
     app.state.config = config
     app.state.writers = index.writers
     app.state.retriever = HybridRetriever(index.searchers, config.retrieval.top_k)
-    app.state.answerer = (
-        Answerer(
-            app.state.retriever,
-            llm,
-            {s.name: s.type for s in config.sources},
-            config.generation,
-            candidates=config.retrieval.top_k,
-        )
-        if llm is not None
-        else None
+    app.state.answerer = Answerer(
+        app.state.retriever,
+        llm,
+        {s.name: s.type for s in config.sources},
+        config.generation,
+        candidates=config.retrieval.top_k,
     )
     app.state.cursors = {}
 
@@ -128,14 +149,15 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
     async def query(
         body: QueryRequest, request: Request, who: Annotated[Principal, Depends(principal)]
     ) -> Answer:
-        answerer: Answerer | None = request.app.state.answerer
+        answerer: Answerer = request.app.state.answerer
         if body.sources:
             known = {s.name for s in cfg(request).sources}
             unknown = [s for s in body.sources if s not in known]
             if unknown:
                 raise HTTPException(400, f"Unknown source(s): {', '.join(unknown)}")
-        if answerer is None:
-            raise HTTPException(503, "Language model not configured")
-        return await answerer.answer(body.question, who, body.sources)
+        try:
+            return await answerer.answer(body.question, who, body.sources)
+        except GenerationError as exc:  # never a partial answer (contracts/query-api.md)
+            raise HTTPException(_status_for(exc), str(exc)) from None
 
     return app
