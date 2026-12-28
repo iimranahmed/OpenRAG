@@ -203,3 +203,16 @@ def test_query_rejects_bad_questions(docs_dir: Path, question: str) -> None:
 
     with query_app(docs_dir, FakeLLM()) as c:
         assert c.post("/v1/query", json={"question": question}).status_code == 422
+
+
+def test_query_with_unknown_source_is_rejected(docs_dir: Path) -> None:
+    from conftest import FakeLLM
+
+    llm = FakeLLM("x [1].")
+    with query_app(docs_dir, llm) as c:
+        r = c.post(
+            "/v1/query", json={"question": "retry policy", "sources": ["docs", "nope", "jira"]}
+        )
+    assert r.status_code == 400
+    assert "nope" in r.json()["detail"] and "jira" in r.json()["detail"]
+    assert llm.calls == []

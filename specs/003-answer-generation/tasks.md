@@ -80,13 +80,13 @@ outsider's captured prompt, answer and citations contain nothing from it (spec U
 
 ### Tests for User Story 2 (MANDATORY - write first) ⚠️
 
-- [ ] T014 [P] [US2] Unit tests in tests/test_answerer.py: with a source restricted to `payments` and a public one, the `FakeLLM`-recorded prompt for an outsider contains none of the restricted text or document ids, and neither do the answer or citations, even when the fake tries to cite a number for it; a member's prompt includes it (FR-002, FR-003, SC-002)
-- [ ] T015 [P] [US2] Unit tests in tests/test_answerer.py and tests/test_api.py for the sources filter: only passages from requested sources reach the prompt (via chunk `source_name`, falling back to the document id prefix); an unknown source name → 400 naming it (`data-model.md` `QueryRequest.sources`; FR-004)
-- [ ] T016 [P] [US2] Integration test in tests/test_pgvector.py: `create_app` on real pgvector with a restricted and a public source, `FakeLLM`; after syncing, `/v1/query` as an outsider never puts restricted text in the recorded prompt, answer or citations, and as a member cites the restricted document (FR-015)
+- [X] T014 [P] [US2] Unit tests in tests/test_answerer.py: with a source restricted to `payments` and a public one, the `FakeLLM`-recorded prompt for an outsider contains none of the restricted text or document ids, and neither do the answer or citations, even when the fake tries to cite a number for it; a member's prompt includes it (FR-002, FR-003, SC-002)
+- [X] T015 [P] [US2] Unit tests in tests/test_answerer.py and tests/test_api.py for the sources filter: only passages from requested sources reach the prompt (via chunk `source_name`, falling back to the document id prefix); an unknown source name → 400 naming it (`data-model.md` `QueryRequest.sources`; FR-004)
+- [X] T016 [P] [US2] Integration test in tests/test_pgvector.py: `create_app` on real pgvector with a restricted and a public source, `FakeLLM`; after syncing, `/v1/query` as an outsider never puts restricted text in the recorded prompt, answer or citations, and as a member cites the restricted document (FR-015)
 
 ### Implementation for User Story 2
 
-- [ ] T017 [US2] In src/openrag/generation/answerer.py and src/openrag/api/app.py: validate `data-model.md` `QueryRequest.sources` against configured names (400) and filter retrieved candidates by source before selecting passages (research R6); confirm the prompt is built only from the retriever's results. T014–T016 pass; run `make lint typecheck test` and `make test-integration`
+- [X] T017 [US2] In src/openrag/generation/answerer.py and src/openrag/api/app.py: validate `data-model.md` `QueryRequest.sources` against configured names (400) and filter retrieved candidates by source before selecting passages (research R6); confirm the prompt is built only from the retriever's results. T014–T016 pass; run `make lint typecheck test` and `make test-integration`
 
 **Checkpoint**: permission and source guarantees hold.
 

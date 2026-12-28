@@ -129,8 +129,13 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         body: QueryRequest, request: Request, who: Annotated[Principal, Depends(principal)]
     ) -> Answer:
         answerer: Answerer | None = request.app.state.answerer
+        if body.sources:
+            known = {s.name for s in cfg(request).sources}
+            unknown = [s for s in body.sources if s not in known]
+            if unknown:
+                raise HTTPException(400, f"Unknown source(s): {', '.join(unknown)}")
         if answerer is None:
             raise HTTPException(503, "Language model not configured")
-        return await answerer.answer(body.question, who)
+        return await answerer.answer(body.question, who, body.sources)
 
     return app

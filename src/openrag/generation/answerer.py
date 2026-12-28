@@ -10,7 +10,12 @@ from openrag.core.config import GenerationConfig
 from openrag.core.interfaces import LLM
 from openrag.core.models import Answer, Principal, ScoredChunk, SourceType
 from openrag.generation.citations import finalize
-from openrag.generation.prompt import SYSTEM_PROMPT, build_user_message, group_passages
+from openrag.generation.prompt import (
+    SYSTEM_PROMPT,
+    build_user_message,
+    group_passages,
+    source_name_of,
+)
 
 
 class Retriever(Protocol):
@@ -46,11 +51,17 @@ class Answerer:
             used += size
         return chosen
 
-    async def answer(self, question: str, principal: Principal) -> Answer:
+    async def answer(
+        self, question: str, principal: Principal, sources: Sequence[str] | None = None
+    ) -> Answer:
+        """`sources` must already be validated against configured names (the API does)."""
         started = time.perf_counter()
         # Retrieval runs as the caller, so only passages they may see come back (ADR 0002);
         # nothing else is ever put in the prompt (spec 003 FR-003).
         hits = await self.retriever.search(question, principal, self.candidates)
+        if sources:
+            wanted = set(sources)
+            hits = [h for h in hits if source_name_of(h) in wanted]  # FR-004, research R6
         documents = group_passages(self._select(hits), self.source_types)
         reply = await self.llm.complete(SYSTEM_PROMPT, build_user_message(question, documents))
         text, citations = finalize(reply, documents)
