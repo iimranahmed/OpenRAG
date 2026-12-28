@@ -102,11 +102,11 @@ no citations; the fake records no call (spec US3).
 
 ### Tests for User Story 3 (MANDATORY - write first) ⚠️
 
-- [ ] T018 [P] [US3] Unit tests in tests/test_answerer.py and tests/test_prompt_citations.py: no retrieved passages (empty index, or nothing the caller may see) → the standard message from contracts/query-api.md, `citations == []`, and `FakeLLM` recorded no call (FR-007); a model reply of `NO_ANSWER` (also with surrounding whitespace or punctuation) → the same message, no citations; the system prompt contains the `NO_ANSWER` and treat-documents-as-material instructions (FR-008)
+- [X] T018 [P] [US3] Unit tests in tests/test_answerer.py and tests/test_prompt_citations.py: no retrieved passages (empty index, or nothing the caller may see) → the standard message from contracts/query-api.md, `citations == []`, and `FakeLLM` recorded no call (FR-007); a model reply of `NO_ANSWER` (also with surrounding whitespace or punctuation) → the same message, no citations; the system prompt contains the `NO_ANSWER` and treat-documents-as-material instructions (FR-008)
 
 ### Implementation for User Story 3
 
-- [ ] T019 [US3] In src/openrag/generation/answerer.py and src/openrag/generation/citations.py: short-circuit when no passages are selected, and map a `NO_ANSWER` reply to the standard message. T018 passes; run `make lint typecheck test`
+- [X] T019 [US3] In src/openrag/generation/answerer.py and src/openrag/generation/citations.py: short-circuit when no passages are selected, and map a `NO_ANSWER` reply to the standard message. T018 passes; run `make lint typecheck test`
 
 **Checkpoint**: no invented answers.
 

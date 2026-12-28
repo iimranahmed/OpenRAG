@@ -82,3 +82,11 @@ def test_old_chunks_without_metadata_still_cite() -> None:
     )
     _, [c] = finalize("Gamma [1].", docs)
     assert (c.title, c.source, c.url) == ("c.md", SourceType.GIT, None)
+
+
+def test_no_answer_reply_becomes_the_standard_message() -> None:
+    from openrag.generation.citations import NO_ANSWER_MESSAGE
+
+    docs = group_passages(HITS, {})
+    for reply in ("NO_ANSWER", "  NO_ANSWER.  ", "NO_ANSWER\n"):
+        assert finalize(reply, docs) == (NO_ANSWER_MESSAGE, [])

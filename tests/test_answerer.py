@@ -118,3 +118,22 @@ async def test_sources_filter_limits_the_prompt(two_sources: tuple[Path, Path]) 
     await a.answer("ledger reconciliation lunch menu", ANYONE, sources=["lunch"])
     prompt = llm.calls[0][1]
     assert PUBLIC_TEXT in prompt and RESTRICTED_TEXT not in prompt
+
+
+async def test_no_passages_means_no_model_call(
+    tmp_path: Path, two_sources: tuple[Path, Path]
+) -> None:
+    from openrag.generation.citations import NO_ANSWER_MESSAGE
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    llm = FakeLLM("should not be called [1]")
+    a = await answerer_for([files("empty", empty)], llm)
+    answer = await a.answer("anything at all", ANYONE)
+    assert (answer.answer, answer.citations, llm.calls) == (NO_ANSWER_MESSAGE, [], [])
+
+    restricted, _ = two_sources  # only content the caller can't see
+    llm2 = FakeLLM("should not be called [1]")
+    b = await answerer_for([files("ledger", restricted, groups=["payments"])], llm2)
+    answer2 = await b.answer("ledger reconciliation", Principal(user_id="bob"))
+    assert (answer2.answer, answer2.citations, llm2.calls) == (NO_ANSWER_MESSAGE, [], [])
