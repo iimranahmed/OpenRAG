@@ -479,6 +479,10 @@ OpenRAG/
 
 ## Roadmap
 
+The phases below are broken down into features, current status, issues and dependencies in
+[`docs/feature-breakdown.md`](docs/feature-breakdown.md); live status is on the
+[project board](https://github.com/users/iimranahmed/projects/1).
+
 ### Phase 1 — Foundation (MVP)
 - [ ] Core document model & connector SDK
 - [ ] Connectors: local files (PDF, DOCX, Markdown), Git repositories
