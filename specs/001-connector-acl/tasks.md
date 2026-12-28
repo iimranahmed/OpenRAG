@@ -127,7 +127,7 @@ touching files → outsider sees nothing; and the reverse (spec US3).
 - [X] T024 [P] Update docs/feature-breakdown.md: F1.2 "Configurable ACL per source" ✅ (#17); summary row and suggested order adjusted
 - [X] T025 [P] README.md: add "Access control for sources" (the `access` block, default, examples, link to the contract), update the "Try it" identity-header note (headers matter once a source is restricted), and add upgrade notes: add `access:` to every files/git source before upgrading, then sync every source (spec US3 scenario 3, FR-009)
 - [X] T026 Run every step of specs/001-connector-acl/quickstart.md against a local stack and fix anything that doesn't match
-- [ ] T027 Final gate: `make lint typecheck`, `make test`, and `make test-integration` three times in a row, all passing (Principle III); open the PR with `Closes #17` and move the board card to **In review**
+- [X] T027 Final gate: `make lint typecheck`, `make test`, and `make test-integration` three times in a row, all passing (Principle III); open the PR with `Closes #17` and move the board card to **In review**
 - [ ] T028 After merge: add `access: {public: true}` to `local-docs` in the owner's local, gitignored openrag.yaml, restart with `make up` and re-sync, so the running stack keeps working
 
 ---
