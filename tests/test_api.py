@@ -153,3 +153,19 @@ def test_failed_resync_keeps_the_cursor(tmp_path: Path) -> None:
         assert c.post("/v1/sources/docs/sync").status_code == 409
         [info] = c.get("/v1/sources").json()
         assert info["cursor"] == first
+
+
+def test_sync_response_lists_skipped_files(tmp_path: Path) -> None:
+    (tmp_path / "notes.md").write_text("hello")
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="all",
+        options={"path": str(tmp_path), "include": ["**/*"]},
+        access=AccessConfig(public=True),
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        body = c.post("/v1/sources/all/sync").json()
+    assert body["documents"] == 1
+    assert body["skipped_count"] == 1
+    assert body["skipped"] == [{"path": "logo.png", "reason": "binary"}]

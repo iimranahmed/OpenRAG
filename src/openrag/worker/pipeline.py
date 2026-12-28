@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from openrag.core.interfaces import Chunker, ChunkStore, Connector
+from openrag.core.models import SkippedFile
 
 log = logging.getLogger(__name__)
+
+# The sync result lists at most this many skipped files; skipped_count is always the total
+# (spec 002 FR-006). The log has one line per skipped file.
+MAX_REPORTED_SKIPS = 50
 
 
 @dataclass
@@ -17,6 +22,8 @@ class SyncResult:
     documents: int = 0
     chunks: int = 0
     cursor: str | None = None
+    skipped_count: int = 0
+    skipped: list[SkippedFile] = field(default_factory=list)
 
 
 async def ingest(
@@ -32,5 +39,14 @@ async def ingest(
         result.documents += 1
         result.chunks += len(chunks)
     result.cursor = connector.cursor()
-    log.info("synced %s: %d documents, %d chunks", result.source, result.documents, result.chunks)
+    skipped = connector.skipped()
+    result.skipped_count = len(skipped)
+    result.skipped = skipped[:MAX_REPORTED_SKIPS]
+    log.info(
+        "synced %s: %d documents, %d chunks, %d skipped",
+        result.source,
+        result.documents,
+        result.chunks,
+        result.skipped_count,
+    )
     return result
