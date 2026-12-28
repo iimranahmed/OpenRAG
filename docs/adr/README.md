@@ -10,7 +10,8 @@ Write an ADR when a decision affects more than one feature or is expensive to re
 a store or protocol, the schema, the security model, a cross-cutting library, or the
 development process. Feature-level choices belong in that feature's
 `specs/NNN-feature/research.md` (written by `/speckit-plan`); if one of them turns out
-to be project-wide, give it an ADR in the same pull request.
+to be project-wide, give it an ADR in the same pull request (constitution, Development
+Workflow step 3).
 
 ## How
 
@@ -29,7 +30,7 @@ to be project-wide, give it an ADR in the same pull request.
 | [0004](0004-postgres-full-text-search-with-trigger.md) | Keyword search with Postgres full-text search, kept current by a trigger | Accepted |
 | [0005](0005-check-only-startup-rebuild-by-resync.md) | Check-only startup; rebuild a mismatched table by re-syncing | Accepted |
 | [0006](0006-build-the-app-from-config-at-startup.md) | Build the API from config at startup (app factory) | Accepted |
-| [0007](0007-spec-driven-development-with-spec-kit.md) | Spec-driven development with Spec Kit and a GitHub Projects board | Proposed |
+| [0007](0007-spec-driven-development-with-spec-kit.md) | Spec-driven development with Spec Kit and a GitHub Projects board | Accepted |
 
 ADRs 0001–0007 were written on 2026-12-28, after the fact, from the code, commit
 history and pull request reviews. Their dates are when each decision was made.

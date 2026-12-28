@@ -1,6 +1,6 @@
 # 0007. Spec-driven development with Spec Kit and a GitHub Projects board
 
-- **Status:** Proposed (accepted when [PR #14](https://github.com/iimranahmed/OpenRAG/pull/14) merges)
+- **Status:** Accepted (2026-12-28, with [PR #14](https://github.com/iimranahmed/OpenRAG/pull/14); constitution ratified as 1.0.0)
 - **Date:** 2026-12-27
 - **Related:** [PR #14](https://github.com/iimranahmed/OpenRAG/pull/14), `.specify/memory/constitution.md`, [project board](https://github.com/users/iimranahmed/projects/1)
 
