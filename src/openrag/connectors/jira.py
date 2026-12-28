@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
-from openrag.core.models import Document, SourceType
+from openrag.core.models import Document, SkippedFile, SourceType
 
 
 @register(SourceType.JIRA)
@@ -21,3 +21,6 @@ class JiraConnector:
 
     def cursor(self) -> str | None:
         return None
+
+    def skipped(self) -> list[SkippedFile]:
+        return []

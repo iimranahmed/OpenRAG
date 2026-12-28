@@ -11,7 +11,7 @@ from pathlib import Path
 from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
-from openrag.core.models import Document, SourceType
+from openrag.core.models import Document, SkippedFile, SourceType
 
 DEFAULT_INCLUDE = ["**/*.md", "**/*.txt", "**/*.rst"]
 _ACCESS_TAG = "|access="
@@ -32,6 +32,7 @@ class FilesConnector:
         self.access = config.access
         self.acl = config.access.to_acl()
         self._cursor: str | None = None
+        self._skipped: list[SkippedFile] = []
 
     def _check_root(self) -> None:
         """Fail clearly if the source folder can't be synced (spec 004 FR-004)."""
@@ -92,3 +93,6 @@ class FilesConnector:
 
     def cursor(self) -> str | None:
         return self._cursor
+
+    def skipped(self) -> list[SkippedFile]:
+        return list(self._skipped)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -96,3 +96,10 @@ class Answer(BaseModel):
     answer: str
     citations: list[Citation] = Field(default_factory=list)
     latency_ms: int = 0
+
+
+class SkippedFile(BaseModel):
+    """An item a connector left out of a sync (spec 002, data-model.md SkippedFile)."""
+
+    path: str  # relative to the source root, "/"-separated
+    reason: Literal["binary", "unreadable"]

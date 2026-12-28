@@ -18,3 +18,17 @@ def test_content_hash_changes_with_content() -> None:
 
     assert doc("a").content_hash == doc("a").content_hash
     assert doc("a").content_hash != doc("b").content_hash
+
+
+def test_skipped_file_requires_a_path_and_a_known_reason() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from openrag.core.models import SkippedFile
+
+    assert SkippedFile(path="logo.png", reason="binary").reason == "binary"
+    assert SkippedFile(path="key.pem", reason="unreadable").path == "key.pem"
+    with pytest.raises(ValidationError):
+        SkippedFile(path="x", reason="too-big")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        SkippedFile(reason="binary")  # type: ignore[call-arg]

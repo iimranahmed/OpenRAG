@@ -224,3 +224,15 @@ async def test_empty_folder_and_empty_repo_sync_zero_documents(tmp_path: Path) -
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     assert await _first(_conn(SourceType.FILES, folder)) == []
     assert await _first(_conn(SourceType.GIT, repo)) == []
+
+
+# --- Spec 002: skipping binary and unreadable files
+
+
+@pytest.mark.parametrize("stype", [SourceType.JIRA, SourceType.CONFLUENCE, SourceType.DATABASE])
+def test_connectors_without_skips_report_none(stype: SourceType) -> None:
+    assert build_connector(SourceConfig(type=stype, name="x")).skipped() == []
+
+
+def test_files_connector_reports_no_skips_before_a_fetch(docs_dir: Path) -> None:
+    assert files_conn(docs_dir, public=True).skipped() == []
