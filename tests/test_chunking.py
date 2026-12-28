@@ -34,3 +34,14 @@ def test_packs_paragraphs_under_limit() -> None:
 def test_hard_splits_oversized_paragraph() -> None:
     chunks = TextChunker(max_chars=50).chunk(make_doc("y" * 120))
     assert [len(c.content) for c in chunks] == [50, 50, 20]
+
+
+def test_chunks_carry_citation_metadata() -> None:
+    doc = make_doc("# A\n\nintro")
+    doc.url = "file:///docs/guide.md"
+    [chunk] = TextChunker().chunk(doc)
+    assert chunk.metadata["title"] == "guide.md"
+    assert chunk.metadata["url"] == "file:///docs/guide.md"
+    assert chunk.metadata["source"] == "files"
+    assert chunk.metadata["source_name"] == "s"
+    assert chunk.metadata["breadcrumb"] == "guide.md › A"

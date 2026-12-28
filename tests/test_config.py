@@ -173,3 +173,25 @@ def test_empty_openrag_config_means_unset(tmp_path: Path, monkeypatch: pytest.Mo
         "sources:\n  - {type: files, name: d, options: {path: /tmp}, access: {public: true}}\n"
     )
     assert [s.name for s in load_config().sources] == ["d"]  # the default file is used
+
+
+def test_llm_settings_defaults_and_limits() -> None:
+    from pydantic import ValidationError
+
+    from openrag.core.config import GenerationConfig, LLMConfig, OpenRAGConfig
+
+    llm = OpenRAGConfig().llm
+    assert isinstance(llm, LLMConfig)
+    assert (llm.provider, llm.model) == ("anthropic", "claude-sonnet-5-5")
+    assert (llm.max_tokens, llm.timeout_seconds, llm.max_retries) == (4096, 30, 1)
+    assert (llm.effort, llm.fallbacks) == ("medium", True)
+    assert (llm.base_url, llm.api_key_env) == ("https://api.openai.com/v1", "OPENAI_API_KEY")
+    for bad in ({"effort": "extreme"}, {"provider": "cohere"}, {"max_tokens": 0}):
+        with pytest.raises(ValidationError):
+            LLMConfig(**{"provider": "anthropic", "model": "m", **bad})  # type: ignore[arg-type]
+    gen = OpenRAGConfig().generation
+    assert isinstance(gen, GenerationConfig)
+    assert (gen.max_passages, gen.max_context_chars) == (8, 24000)
+    for bad_gen in ({"max_passages": 0}, {"max_context_chars": 999}):
+        with pytest.raises(ValidationError):
+            GenerationConfig(**bad_gen)  # type: ignore[arg-type]
