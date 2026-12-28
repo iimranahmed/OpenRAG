@@ -59,7 +59,9 @@ No `NEEDS CLARIFICATION` items remained. Facts checked against `main` (80c3638).
 
 - **Decision**: a binary file's modification time advances the cursor like any other
   file, so it is considered (and reported) again only when it changes. An unreadable
-  file whose `stat()` failed does not advance the cursor, so it is retried next sync.
+  file never advances the cursor, whether `stat()` or the read failed, so it is retried
+  next sync. (A file without read permission can still be `stat()`-ed, and fixing its
+  permissions doesn't change its mtime; found by `/speckit-analyze`, finding U1.)
 - **Rationale**: avoids re-reporting the same images on every sync while still retrying
   files that may become readable. The access fingerprint (spec 001) is unchanged.
 

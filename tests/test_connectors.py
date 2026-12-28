@@ -361,3 +361,76 @@ async def test_each_skip_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixt
         "source repo: skipped a.png (binary)",
         "source repo: skipped b.png (binary)",
     ]
+
+
+needs_non_root = pytest.mark.skipif(
+    hasattr(__import__("os"), "geteuid") and __import__("os").geteuid() == 0,
+    reason="root can read files without read permission",
+)
+
+
+@needs_non_root
+async def test_unreadable_file_is_skipped_and_the_rest_indexed(tmp_path: Path) -> None:
+    import os
+
+    (tmp_path / "ok.md").write_text("readable")
+    secret = tmp_path / "secret.md"
+    secret.write_text("no permission")
+    os.chmod(secret, 0)
+    try:
+        conn = files_conn(tmp_path, public=True)
+        assert [d.title async for d in conn.fetch()] == ["ok.md"]
+        assert [(s.path, s.reason) for s in conn.skipped()] == [("secret.md", "unreadable")]
+    finally:
+        os.chmod(secret, 0o644)
+
+
+@needs_non_root
+async def test_unreadable_file_is_retried_on_the_next_incremental_sync(tmp_path: Path) -> None:
+    """Fixing permissions keeps the mtime, so an unreadable file mustn't advance the cursor."""
+    import os
+
+    (tmp_path / "ok.md").write_text("readable")
+    secret = tmp_path / "secret.md"
+    secret.write_text("now readable")
+    os.chmod(secret, 0)
+    first = files_conn(tmp_path, public=True)
+    _ = [d async for d in first.fetch()]
+    os.chmod(secret, 0o644)  # permissions fixed; mtime unchanged
+    again = files_conn(tmp_path, public=True)
+    assert [d.title async for d in again.fetch(since=first.cursor())] == ["secret.md"]
+
+
+async def test_file_vanishing_mid_sync_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.md").write_text("stays")
+    (tmp_path / "b.md").write_text("vanishes")
+    conn = files_conn(tmp_path, public=True)
+    real_read = Path.read_bytes
+
+    def flaky_read(self: Path) -> bytes:
+        if self.name == "b.md":
+            raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky_read)
+    assert [d.title async for d in conn.fetch()] == ["a.md"]
+    assert [(s.path, s.reason) for s in conn.skipped()] == [("b.md", "unreadable")]
+
+
+async def test_file_deleted_after_listing_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.md").write_text("stays")
+    conn = files_conn(tmp_path, public=True)
+    listed = conn._paths() + [tmp_path / "gone.md"]  # listed, then deleted before stat
+    monkeypatch.setattr(conn, "_paths", lambda: listed)
+    assert [d.title async for d in conn.fetch()] == ["a.md"]
+    assert [(s.path, s.reason) for s in conn.skipped()] == [("gone.md", "unreadable")]
+    assert conn.cursor() is not None
+
+
+async def test_git_source_whose_repository_is_missing_still_fails(tmp_path: Path) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        _ = [d async for d in git_conn(tmp_path / "no-such-repo").fetch()]

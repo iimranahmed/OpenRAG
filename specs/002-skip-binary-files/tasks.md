@@ -95,11 +95,11 @@ files are indexed and the unreadable one is reported (spec US3).
 
 ### Tests for User Story 3 (MANDATORY - write first) ⚠️
 
-- [ ] T013 [P] [US3] Unit tests in tests/test_connectors.py: a file with no read permission (`chmod 000`; skipped when running as root) is reported as `unreadable` and the other files are indexed; a file that vanishes between listing and reading (monkeypatched read raising `FileNotFoundError`) is reported as `unreadable`; a file whose `stat()` fails does not advance the cursor, so it is retried on the next incremental sync; a git source whose repository doesn't exist still raises (FR-003, FR-004, research R3/R4)
+- [X] T013 [P] [US3] Unit tests in tests/test_connectors.py: a file with no read permission (`chmod 000`; skipped when running as root) is reported as `unreadable` and the other files are indexed; a file that vanishes between listing and reading (monkeypatched read raising `FileNotFoundError`) is reported as `unreadable`; a file whose `stat()` fails does not advance the cursor, so it is retried on the next incremental sync; a git source whose repository doesn't exist still raises (FR-003, FR-004, research R3/R4)
 
 ### Implementation for User Story 3
 
-- [ ] T014 [US3] In src/openrag/connectors/files.py wrap each file's `stat()` and read in `try/except OSError`: record `SkippedFile(rel, "unreadable")`, log a WARNING with the OS error, and continue; do not advance the cursor when `stat()` failed (research R3, R4). T013 passes; run `make lint typecheck test` and `make test-integration`
+- [X] T014 [US3] In src/openrag/connectors/files.py wrap each file's `stat()` and read in `try/except OSError`: record `SkippedFile(rel, "unreadable")`, log a WARNING with the OS error, and continue; do not advance the cursor when `stat()` failed (research R3, R4). T013 passes; run `make lint typecheck test` and `make test-integration`
 
 **Checkpoint**: all three stories work independently.
 
