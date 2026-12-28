@@ -28,8 +28,8 @@ Single Python package: `src/openrag/`, tests in `tests/` (see plan.md, Project S
 
 ## Phase 1: Setup
 
-- [ ] T001 Run `make lint typecheck test` and `make test-integration` on `003-answer-generation` (Makefile) and record a green baseline
-- [ ] T002 Add the optional extra `anthropic = ["anthropic>=2.25,<3"]` in pyproject.toml and include it in the `dev` extra so `make install` and CI (`pip install -e ".[dev]"`) get it; install it into the local virtualenv and confirm `import anthropic` and that `AsyncAnthropic().beta.messages.create` exists in the installed version (research R2)
+- [X] T001 Run `make lint typecheck test` and `make test-integration` on `003-answer-generation` (Makefile) and record a green baseline
+- [X] T002 Add the optional extra `anthropic = ["anthropic>=2.25,<3"]` in pyproject.toml and include it in the `dev` extra so `make install` and CI (`pip install -e ".[dev]"`) get it; install it into the local virtualenv and confirm `import anthropic` and that `AsyncAnthropic().beta.messages.create` exists in the installed version (research R2)
 
 ---
 
@@ -37,11 +37,11 @@ Single Python package: `src/openrag/`, tests in `tests/` (see plan.md, Project S
 
 **Purpose**: configuration, error types, chunk metadata for citations, and the test fake.
 
-- [ ] T003 [P] Write failing tests in tests/test_config.py for the new settings: `data-model.md` `ModelConfig` defaults (`max_tokens` 4096, `timeout_seconds` 30, `max_retries` 1, `effort` `medium`, `fallbacks` true, `base_url`, `api_key_env` `OPENAI_API_KEY`), `effort` limited to `low|medium|high|xhigh|max`, `provider` limited to `anthropic|openai`; `GenerationConfig` defaults (`max_passages` 8, `max_context_chars` 24000) and minimums; `openrag.yaml.example` still parses
-- [ ] T004 [P] Write failing tests in tests/test_chunking.py: chunks carry `data-model.md` `Chunk.metadata` keys `title`, `url`, `source`, `source_name` from their document, alongside the existing `breadcrumb`
-- [ ] T005 Implement T003 in src/openrag/core/config.py: the new `ModelConfig` fields per `data-model.md` `ModelConfig` (`provider`, `model`, `max_tokens`, `timeout_seconds`, `max_retries`, `effort`, `fallbacks`, `temperature`, `base_url`, `api_key_env`) and `GenerationConfig` (`max_passages`, `max_context_chars`) as `OpenRAGConfig.generation`
-- [ ] T006 [P] Implement T004 in src/openrag/chunking/text.py: add the four metadata keys (`data-model.md` `Chunk.metadata`)
-- [ ] T007 [P] Create src/openrag/generation/errors.py with `LLMNotConfigured`, `LLMTimeout`, `LLMUnavailable`, `LLMRefused` (each carrying a user-facing message), and add `FakeLLM` to tests/conftest.py: scripted replies (or a raised error), records every `(system, prompt)` it receives
+- [X] T003 [P] Write failing tests in tests/test_config.py for the new settings: `data-model.md` `ModelConfig` defaults (`max_tokens` 4096, `timeout_seconds` 30, `max_retries` 1, `effort` `medium`, `fallbacks` true, `base_url`, `api_key_env` `OPENAI_API_KEY`), `effort` limited to `low|medium|high|xhigh|max`, `provider` limited to `anthropic|openai`; `GenerationConfig` defaults (`max_passages` 8, `max_context_chars` 24000) and minimums; `openrag.yaml.example` still parses
+- [X] T004 [P] Write failing tests in tests/test_chunking.py: chunks carry `data-model.md` `Chunk.metadata` keys `title`, `url`, `source`, `source_name` from their document, alongside the existing `breadcrumb`
+- [X] T005 Implement T003 in src/openrag/core/config.py (as `LLMConfig(ModelConfig)` for `llm:`, so `EmbeddingConfig`, which also extends `ModelConfig`, is unaffected): the new `ModelConfig` fields per `data-model.md` `ModelConfig` (`provider`, `model`, `max_tokens`, `timeout_seconds`, `max_retries`, `effort`, `fallbacks`, `temperature`, `base_url`, `api_key_env`) and `GenerationConfig` (`max_passages`, `max_context_chars`) as `OpenRAGConfig.generation`
+- [X] T006 [P] Implement T004 in src/openrag/chunking/text.py: add the four metadata keys (`data-model.md` `Chunk.metadata`)
+- [X] T007 [P] Create src/openrag/generation/errors.py with `LLMNotConfigured`, `LLMTimeout`, `LLMUnavailable`, `LLMRefused` (each carrying a user-facing message), and add `FakeLLM` to tests/conftest.py: scripted replies (or a raised error), records every `(system, prompt)` it receives
 
 **Checkpoint**: settings, error types, citation metadata and the fake exist.
 

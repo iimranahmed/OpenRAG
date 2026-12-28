@@ -9,7 +9,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from dotenv import dotenv_values
@@ -44,6 +44,28 @@ class EmbeddingConfig(ModelConfig):
     base_url: str = "https://api.openai.com/v1"
     api_key_env: str = "OPENAI_API_KEY"
     send_dimensions: bool = True  # set false for models/servers that reject `dimensions`
+
+
+class LLMConfig(ModelConfig):
+    """The language model that writes answers (spec 003, data-model.md ModelConfig)."""
+
+    provider: Literal["anthropic", "openai"] = "anthropic"  # openai = any OpenAI-compatible API
+    model: str = "claude-sonnet-5-5"
+    max_tokens: int = Field(default=4096, ge=1)
+    timeout_seconds: float = Field(default=30.0, gt=0)
+    max_retries: int = Field(default=1, ge=0)
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"  # Anthropic only
+    fallbacks: bool = True  # Anthropic only: server-side refusal fallbacks
+    # temperature (inherited) is sent to OpenAI-compatible endpoints only.
+    base_url: str = "https://api.openai.com/v1"  # OpenAI-compatible only
+    api_key_env: str = "OPENAI_API_KEY"  # OpenAI-compatible only; "" for keyless local servers
+
+
+class GenerationConfig(BaseModel):
+    """How many retrieved passages may be sent to the model."""
+
+    max_passages: int = Field(default=8, ge=1)
+    max_context_chars: int = Field(default=24_000, ge=1_000)
 
 
 class StoreConfig(BaseModel):
@@ -148,7 +170,8 @@ class SourceConfig(BaseModel):
 
 
 class OpenRAGConfig(BaseModel):
-    llm: ModelConfig = ModelConfig(provider="anthropic", model="claude-sonnet-5-5")
+    llm: LLMConfig = LLMConfig()
+    generation: GenerationConfig = GenerationConfig()
     embeddings: EmbeddingConfig = EmbeddingConfig()
     reranker: ModelConfig | None = None
     vector_store: StoreConfig = StoreConfig(type="memory")

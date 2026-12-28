@@ -69,7 +69,15 @@ class TextChunker:
                         content=piece,
                         position=len(chunks),
                         parent_id=document.id,
-                        metadata={**document.metadata, "breadcrumb": breadcrumb},
+                        metadata={
+                            **document.metadata,
+                            "breadcrumb": breadcrumb,
+                            # For citations (spec 003): who the passage came from.
+                            "title": document.title,
+                            "url": document.url,
+                            "source": str(document.source),
+                            "source_name": document.source_name,
+                        },
                         acl=document.acl,
                     )
                 )

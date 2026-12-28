@@ -27,3 +27,24 @@ def two_sources(tmp_path: Path) -> tuple[Path, Path]:
     (restricted / "ledger.md").write_text(f"# Ledger\n\n{RESTRICTED_TEXT}\n")
     (public / "lunch.md").write_text(f"# Lunch\n\n{PUBLIC_TEXT}\n")
     return restricted, public
+
+
+class FakeLLM:
+    """Test double for the LLM protocol: scripted replies, records every prompt.
+
+    No network, no key (constitution: tests never need an API key).
+    """
+
+    def __init__(self, reply: str = "NO_ANSWER", error: Exception | None = None) -> None:
+        self.reply = reply
+        self.error = error
+        self.calls: list[tuple[str, str]] = []
+
+    async def complete(self, system: str, prompt: str) -> str:
+        self.calls.append((system, prompt))
+        if self.error is not None:
+            raise self.error
+        return self.reply
+
+    async def close(self) -> None:
+        return None
