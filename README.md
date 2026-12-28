@@ -349,7 +349,8 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | Embeddings: any OpenAI-compatible API, or an offline hashing embedder for dev | ✅ |
 | In-memory keyword (BM25) and vector stores for dev/tests | ✅ |
 | API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
-| OpenSearch keyword store, reranking, answer generation (`/v1/query`), SSO | 🚧 planned |
+| **Answer generation** (`/v1/query`): cited answers from Claude or any OpenAI-compatible model, permission-aware | ✅ |
+| OpenSearch keyword store, reranking, streaming answers, SSO | 🚧 planned |
 
 > In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
 > headers, and sync progress is kept in memory (a restart re-syncs everything, idempotently).
@@ -511,7 +512,7 @@ operator action (it will be limited to operators once real authentication lands,
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/v1/query` | Ask a question; returns answer + citations (supports streaming) |
+| `POST` | `/v1/query` | Ask a question; returns answer + citations (streaming planned, [#30](https://github.com/iimranahmed/OpenRAG/issues/30)) |
 | `POST` | `/v1/search` | Retrieval only; returns ranked chunks |
 | `GET` | `/v1/sources` | List configured sources and sync status |
 | `POST` | `/v1/sources` | Register a new source |
@@ -521,32 +522,56 @@ operator action (it will be limited to operators once real authentication lands,
 | `POST` | `/v1/feedback` | Submit answer feedback (👍 / 👎, corrections) |
 | `GET` | `/v1/health` | Health check |
 
+### Asking questions (`/v1/query`)
+
+OpenRAG retrieves the passages **you** may see, sends only those to the language model,
+and returns an answer whose `[n]` markers each point to a cited document. If the sources
+don't cover the question, it says so instead of guessing.
+
+**Setup:** the default model is Claude (`llm.provider: anthropic`). Give it credentials:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+In Docker, put `ANTHROPIC_API_KEY=...` in `.env` (the image includes the Anthropic SDK;
+for local installs use `pip install -e ".[anthropic]"`). To keep data on your own
+machines, point `llm` at a local OpenAI-compatible model (Ollama, vLLM): see
+`openrag.yaml.example`. Without credentials `/v1/query` returns 503; search and sync keep
+working.
+
 **Example request**
 
 ```bash
 curl -X POST http://localhost:8000/v1/query \
-  -H "Authorization: Bearer $OPENRAG_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{
-        "question": "Why did we change the payment retry policy?",
-        "sources": ["payments-jira", "platform-repos", "eng-wiki"],
-        "stream": false
-      }'
+  -H "X-OpenRAG-User: alice" -H "X-OpenRAG-Groups: eng" \
+  -d '{"question": "Why did we change the payment retry policy?", "sources": ["local-docs"]}'
 ```
 
 **Example response**
 
 ```json
 {
-  "answer": "The retry policy was changed from fixed to exponential backoff after duplicate charges were observed during a gateway outage [1]. The change was implemented in RetryPolicy.java [2] and documented in the incident post-mortem [3].",
+  "answer": "Gateway timeouts are now retried with exponential backoff [1].",
   "citations": [
-    { "id": 1, "source": "jira",       "title": "PAY-1423: Duplicate charges on gateway timeout", "url": "..." },
-    { "id": 2, "source": "github",     "title": "payments-service/src/.../RetryPolicy.java#L40-L88", "url": "..." },
-    { "id": 3, "source": "confluence", "title": "Post-mortem: Gateway outage Sept 2026", "url": "..." }
+    {"id": 1, "document_id": "local-docs:payments.md", "title": "payments.md",
+     "source": "files", "url": "file:///app/docs/payments.md"}
   ],
   "latency_ms": 1840
 }
 ```
+
+| Status | When |
+|---|---|
+| 200 | An answer, or "I couldn't find an answer to that in the sources available to you." with no citations |
+| 400 | `"stream": true` (not supported yet, [#30](https://github.com/iimranahmed/OpenRAG/issues/30)), or an unknown name in `sources` |
+| 422 | Empty or over-long question (max 2,000 characters), or the model declined to answer |
+| 502 / 503 / 504 | The model provider failed / isn't configured or is busy / timed out (never a partial answer) |
+
+Citation titles and links come from metadata written at sync time: after upgrading, sync
+your sources again to get links. Details: [the `/v1/query` contract](specs/003-answer-generation/contracts/query-api.md)
+and [ADR 0010](docs/adr/0010-answer-generation.md).
 
 SDKs for **Python** and **TypeScript** are planned.
 

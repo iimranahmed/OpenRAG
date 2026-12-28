@@ -1,8 +1,23 @@
 # Copy to openrag.yaml and adjust. ${VAR} values are read from the environment.
 llm:
-  provider: anthropic
+  # Writes answers for /v1/query. Without credentials /v1/query returns 503; search works.
+  provider: anthropic            # anthropic | openai (any OpenAI-compatible API)
   model: claude-sonnet-5-5
-  temperature: 0.1
+  effort: medium                 # Anthropic: low | medium | high | xhigh | max
+  fallbacks: true                # Anthropic: server-side fallback if the model declines
+  max_tokens: 4096
+  timeout_seconds: 30
+  max_retries: 1
+  temperature: 0.1               # OpenAI-compatible only (Claude models reject it)
+  # Local or other OpenAI-compatible model instead:
+  # provider: openai
+  # model: llama3.1
+  # base_url: http://localhost:11434/v1
+  # api_key_env: ""              # env var holding the key; "" for keyless local servers
+
+generation:
+  max_passages: 8                # retrieved passages sent to the model, most relevant first
+  max_context_chars: 24000
 
 embeddings:
   # "hash" works offline with no API key but only matches words, not meaning (dev only).
