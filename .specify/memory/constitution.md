@@ -1,8 +1,5 @@
 # OpenRAG Constitution
 
-> **Status: DRAFT** — proposed from the practices already used in this repository.
-> Review and amend it (or run `/speckit-constitution`), then set the ratification date.
-
 ## Core Principles
 
 ### I. Permission-Aware by Default (NON-NEGOTIABLE)
@@ -93,4 +90,4 @@ justification. Amendments are made by pull request that updates this file and it
 version (MAJOR: principle removed or redefined; MINOR: principle or section added;
 PATCH: wording), together with any templates or docs they affect.
 
-**Version**: 0.2.1 (draft) | **Ratified**: _pending review_ | **Last Amended**: 2026-12-28
+**Version**: 1.0.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
