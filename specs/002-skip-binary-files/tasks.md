@@ -28,7 +28,7 @@ Single Python package: `src/openrag/`, tests in `tests/` (see plan.md, Project S
 
 ## Phase 1: Setup
 
-- [ ] T001 Run `make lint typecheck test` and `make test-integration` on `002-skip-binary-files` (Makefile) and record a green baseline
+- [X] T001 Run `make lint typecheck test` and `make test-integration` on `002-skip-binary-files` (Makefile) and record a green baseline
 
 ---
 
@@ -36,8 +36,8 @@ Single Python package: `src/openrag/`, tests in `tests/` (see plan.md, Project S
 
 **Purpose**: the `SkippedFile` model and the `Connector.skipped()` hook every story uses.
 
-- [ ] T002 [P] Write failing tests: in tests/test_models.py, `SkippedFile` requires `path` and accepts only the reasons `binary` and `unreadable`; in tests/test_connectors.py, the Jira, Confluence and database connectors' `skipped()` return `[]` and a fresh `FilesConnector` returns `[]` before any fetch
-- [ ] T003 Implement `SkippedFile` in src/openrag/core/models.py per `data-model.md` `SkippedFile.path` and `SkippedFile.reason`; add `skipped()` to the `Connector` protocol in src/openrag/core/interfaces.py per `data-model.md` `Connector.skipped()`; implement `skipped()` returning `[]` in src/openrag/connectors/jira.py, src/openrag/connectors/confluence.py, src/openrag/connectors/database.py, and returning the last fetch's skips (initially `[]`) in src/openrag/connectors/files.py. T002 passes
+- [X] T002 [P] Write failing tests: in tests/test_models.py, `SkippedFile` requires `path` and accepts only the reasons `binary` and `unreadable`; in tests/test_connectors.py, the Jira, Confluence and database connectors' `skipped()` return `[]` and a fresh `FilesConnector` returns `[]` before any fetch
+- [X] T003 Implement `SkippedFile` in src/openrag/core/models.py per `data-model.md` `SkippedFile.path` and `SkippedFile.reason`; add `skipped()` to the `Connector` protocol in src/openrag/core/interfaces.py per `data-model.md` `Connector.skipped()`; implement `skipped()` returning `[]` in src/openrag/connectors/jira.py, src/openrag/connectors/confluence.py, src/openrag/connectors/database.py, and returning the last fetch's skips (initially `[]`) in src/openrag/connectors/files.py. T002 passes
 
 **Checkpoint**: the reporting hook exists; nothing is skipped yet.
 

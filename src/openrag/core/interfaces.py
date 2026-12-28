@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from typing import Protocol, runtime_checkable
 
-from openrag.core.models import Chunk, Document, Principal, ScoredChunk
+from openrag.core.models import Chunk, Document, Principal, ScoredChunk, SkippedFile
 
 
 @runtime_checkable
@@ -20,6 +20,10 @@ class Connector(Protocol):
 
     def cursor(self) -> str | None:
         """Cursor to persist after a successful sync, for incremental runs."""
+        ...
+
+    def skipped(self) -> list[SkippedFile]:
+        """Items the last fetch() left out (e.g. binary or unreadable files), with why."""
         ...
 
 
