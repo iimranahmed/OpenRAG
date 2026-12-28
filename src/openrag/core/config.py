@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 from collections.abc import Mapping
@@ -10,10 +12,10 @@ from typing import Any
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from openrag.core.models import SourceType
+from openrag.core.models import ACL, SourceType
 
 _ENV_REF = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
@@ -50,12 +52,48 @@ class RetrievalConfig(BaseModel):
     query_expansion: list[str] = Field(default_factory=list)
 
 
+class AccessConfig(BaseModel):
+    """Who may see a source's content, for sources without permissions of their own.
+
+    Maps one-to-one to ``ACL`` (see ADR 0002 and specs/001-connector-acl/data-model.md).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    public: StrictBool = False  # a security flag: only real booleans, never "yes" or 1
+    users: set[str] = Field(default_factory=set)
+    groups: set[str] = Field(default_factory=set)
+
+    @field_validator("users", "groups", mode="after")
+    @classmethod
+    def _clean_names(cls, names: set[str]) -> set[str]:
+        cleaned = {n.strip() for n in names}
+        if "" in cleaned:
+            raise ValueError("names must not be empty")
+        return cleaned
+
+    def grants_anyone(self) -> bool:
+        return self.public or bool(self.users) or bool(self.groups)
+
+    def to_acl(self) -> ACL:
+        return ACL(public=self.public, users=set(self.users), groups=set(self.groups))
+
+    def fingerprint(self) -> str:
+        """Short, order-independent hash of the settings; changes when any of them does."""
+        canonical = json.dumps(
+            {"public": self.public, "users": sorted(self.users), "groups": sorted(self.groups)},
+            sort_keys=True,
+        )
+        return hashlib.sha256(canonical.encode()).hexdigest()[:12]
+
+
 class SourceConfig(BaseModel):
     type: SourceType
     name: str
     options: dict[str, Any] = Field(default_factory=dict)
     auth: dict[str, Any] = Field(default_factory=dict)
     sync: dict[str, Any] = Field(default_factory=dict)
+    access: AccessConfig | None = None
 
 
 class OpenRAGConfig(BaseModel):

@@ -31,7 +31,7 @@ Single Python package: `src/openrag/`, tests in `tests/` (see plan.md, Project S
 
 **Purpose**: confirm a green baseline before changing anything.
 
-- [ ] T001 Run `make lint typecheck test` and `make test-integration` on `001-connector-acl` (Makefile) and record that all pass before any change
+- [X] T001 Run `make lint typecheck test` and `make test-integration` on `001-connector-acl` (Makefile) and record that all pass before any change
 
 ---
 
@@ -41,8 +41,8 @@ Single Python package: `src/openrag/`, tests in `tests/` (see plan.md, Project S
 
 **⚠️ CRITICAL**: no user story work starts until this phase is done.
 
-- [ ] T002 Write failing unit tests for `AccessConfig` in tests/test_config.py: defaults; `data-model.md` `AccessConfig.public` accepts only YAML booleans (`"yes"` and `1` rejected, research R3 StrictBool); `AccessConfig.users` and `AccessConfig.groups` accept lists, reject a plain string, trim surrounding whitespace, reject empty names, stay case-sensitive; unknown keys (e.g. `user:`) rejected; `to_acl()` returns the equal `ACL`; a stable `fingerprint()` that ignores list order and changes when any field changes (`data-model.md` Sync cursor)
-- [ ] T003 Implement `AccessConfig` in src/openrag/core/config.py per `data-model.md` `AccessConfig.public`, `AccessConfig.users`, `AccessConfig.groups` (extra keys forbidden), with `to_acl()` and `fingerprint()` (first 12 hex chars of SHA-256 over public + sorted users + sorted groups); add optional `data-model.md` `SourceConfig.access` (no source-type rules yet, those are US2). T002 passes
+- [X] T002 Write failing unit tests for `AccessConfig` in tests/test_access_config.py (new file, kept apart from tests/test_config.py): defaults; `data-model.md` `AccessConfig.public` accepts only YAML booleans (`"yes"` and `1` rejected, research R3 StrictBool); `AccessConfig.users` and `AccessConfig.groups` accept lists, reject a plain string, trim surrounding whitespace, reject empty names, stay case-sensitive; unknown keys (e.g. `user:`) rejected; `to_acl()` returns the equal `ACL`; a stable `fingerprint()` that ignores list order and changes when any field changes (`data-model.md` Sync cursor)
+- [X] T003 Implement `AccessConfig` in src/openrag/core/config.py per `data-model.md` `AccessConfig.public`, `AccessConfig.users`, `AccessConfig.groups` (extra keys forbidden), with `to_acl()` and `fingerprint()` (first 12 hex chars of SHA-256 over public + sorted users + sorted groups); add optional `data-model.md` `SourceConfig.access` (no source-type rules yet, those are US2). T002 passes
 
 **Checkpoint**: config can carry access settings; nothing uses them yet.
 
