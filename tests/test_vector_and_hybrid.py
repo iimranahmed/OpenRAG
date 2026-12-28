@@ -4,7 +4,7 @@ from openrag.core.config import OpenRAGConfig, StoreConfig
 from openrag.core.models import ACL, Chunk, Principal
 from openrag.embeddings import HashEmbedder
 from openrag.indexing import InMemoryKeywordStore, InMemoryVectorStore
-from openrag.indexing.factory import build_stores
+from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
 
 CHUNKS = [
@@ -50,12 +50,46 @@ async def test_hybrid_fuses_stores() -> None:
 
 
 def test_factory_defaults_to_memory_stores() -> None:
-    stores = build_stores(OpenRAGConfig())
-    assert [type(s) for s in stores] == [InMemoryKeywordStore, InMemoryVectorStore]
+    index = build_index(OpenRAGConfig())
+    assert [type(s) for s in index.writers] == [InMemoryVectorStore, InMemoryKeywordStore]
+    assert index.searchers == index.writers
 
 
-def test_factory_rejects_unimplemented_and_missing_url() -> None:
+def test_factory_postgres_keyword_shares_the_pgvector_table() -> None:
+    from openrag.indexing.pgvector import PgKeywordSearcher, PgVectorStore
+
+    index = build_index(
+        OpenRAGConfig(
+            vector_store=StoreConfig(type="pgvector", url="postgresql://unused"),
+            keyword_store=StoreConfig(type="postgres", text_search_config="simple"),
+        )
+    )
+    [store] = index.writers  # written once...
+    assert isinstance(store, PgVectorStore)
+    assert store.text_search_config == "simple"
+    assert index.searchers[0] is store  # ...searched twice
+    assert isinstance(index.searchers[1], PgKeywordSearcher)
+    assert index.searchers[1].store is store
+
+
+def test_factory_skips_fulltext_checks_when_keyword_search_is_not_postgres() -> None:
+    from openrag.indexing.pgvector import PgVectorStore
+
+    index = build_index(
+        OpenRAGConfig(
+            vector_store=StoreConfig(type="pgvector", url="postgresql://unused"),
+            keyword_store=StoreConfig(type="memory", text_search_config="simple"),
+        )
+    )
+    [pg] = [w for w in index.writers if isinstance(w, PgVectorStore)]
+    assert pg.keyword_search is False
+    assert pg.text_search_config == "simple"  # new tables still get the configured language
+
+
+def test_factory_rejects_bad_combinations() -> None:
     with pytest.raises(NotImplementedError):
-        build_stores(OpenRAGConfig(keyword_store=StoreConfig(type="opensearch")))
+        build_index(OpenRAGConfig(keyword_store=StoreConfig(type="opensearch")))
     with pytest.raises(ValueError, match="url"):
-        build_stores(OpenRAGConfig(vector_store=StoreConfig(type="pgvector")))
+        build_index(OpenRAGConfig(vector_store=StoreConfig(type="pgvector")))
+    with pytest.raises(ValueError, match="pgvector"):
+        build_index(OpenRAGConfig(keyword_store=StoreConfig(type="postgres")))

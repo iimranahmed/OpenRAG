@@ -33,8 +33,14 @@ class Embedder(Protocol):
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
-class ChunkStore(Protocol):
-    """A searchable index (vector or keyword) of chunks."""
+class Searcher(Protocol):
+    """Anything that returns ranked, permission-filtered chunks for a query."""
+
+    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]: ...
+
+
+class ChunkStore(Searcher, Protocol):
+    """A writable, searchable index (vector or keyword) of chunks."""
 
     async def upsert(self, chunks: Sequence[Chunk]) -> None: ...
 

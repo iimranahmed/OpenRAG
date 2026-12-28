@@ -11,4 +11,4 @@ RUN useradd --create-home openrag
 USER openrag
 
 EXPOSE 8000
-CMD ["uvicorn", "openrag.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "openrag.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

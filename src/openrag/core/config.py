@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import dotenv_values
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -37,6 +39,8 @@ class StoreConfig(BaseModel):
     url: str = ""
     enabled: bool = True
     table: str = "openrag_chunks"
+    # Postgres text search config for keyword_store type "postgres", e.g. english, simple.
+    text_search_config: str = "english"
 
 
 class RetrievalConfig(BaseModel):
@@ -72,20 +76,27 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
 
-def _expand_env(value: Any) -> Any:
+def _expand_env(value: Any, env: Mapping[str, str | None]) -> Any:
     if isinstance(value, str):
-        return _ENV_REF.sub(lambda m: os.environ.get(m.group(1), ""), value)
+        return _ENV_REF.sub(lambda m: env.get(m.group(1)) or "", value)
     if isinstance(value, dict):
-        return {k: _expand_env(v) for k, v in value.items()}
+        return {k: _expand_env(v, env) for k, v in value.items()}
     if isinstance(value, list):
-        return [_expand_env(v) for v in value]
+        return [_expand_env(v, env) for v in value]
     return value
 
 
 def load_config(path: Path | str | None = None) -> OpenRAGConfig:
-    """Load config from path (default: $OPENRAG_CONFIG or openrag.yaml); defaults if absent."""
+    """Load config from path (default: $OPENRAG_CONFIG or openrag.yaml); defaults if absent.
+
+    ${VAR} references are filled from the environment, then from ./.env in the working
+    directory; real environment variables take precedence.
+    """
     path = Path(path) if path else Settings().config
     if not path.exists():
         return OpenRAGConfig()
     raw = yaml.safe_load(path.read_text()) or {}
-    return OpenRAGConfig.model_validate(_expand_env(raw))
+    # ./.env fills in variables that aren't set in the real environment. It is read,
+    # not loaded: os.environ is left untouched.
+    env = {**dotenv_values(Path.cwd() / ".env"), **os.environ}
+    return OpenRAGConfig.model_validate(_expand_env(raw, env))
