@@ -12,7 +12,16 @@ from typing import Any
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from openrag.core.models import ACL, SourceType
@@ -87,6 +96,10 @@ class AccessConfig(BaseModel):
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
 
+# Sources whose system has no permission model, so access comes from configuration.
+CONFIGURED_ACCESS_SOURCES = frozenset({SourceType.FILES, SourceType.GIT})
+
+
 class SourceConfig(BaseModel):
     type: SourceType
     name: str
@@ -94,6 +107,44 @@ class SourceConfig(BaseModel):
     auth: dict[str, Any] = Field(default_factory=dict)
     sync: dict[str, Any] = Field(default_factory=dict)
     access: AccessConfig | None = None
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _name_the_source_in_errors(cls, data: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        """Prefix field errors (e.g. a malformed `access` block) with the source's name."""
+        try:
+            return handler(data)
+        except ValidationError as exc:
+            name = data.get("name") if isinstance(data, Mapping) else getattr(data, "name", None)
+            if name is None:
+                raise
+            details = "; ".join(
+                f"{'.'.join(str(p) for p in e['loc']) or 'source'}: {e['msg']}"
+                for e in exc.errors()
+            )
+            raise ValueError(f"Source '{name}': {details}") from None
+
+    @model_validator(mode="after")
+    def _check_access(self) -> SourceConfig:
+        """Fail closed: files/git sources must say who can see them (spec 001, ADR 0008)."""
+        label = f"Source '{self.name}' ({self.type})"
+        if self.type in CONFIGURED_ACCESS_SOURCES:
+            if self.access is None:
+                raise ValueError(
+                    f'{label} has no access settings. Add "access: {{public: true}}" '
+                    'or list users/groups, e.g. "access: {groups: [eng]}".'
+                )
+            if not self.access.grants_anyone():
+                raise ValueError(
+                    f"{label}: access grants no one. Set public: true or list users/groups; "
+                    "to keep a source out of search, remove it from the configuration."
+                )
+        elif self.access is not None:
+            raise ValueError(
+                f"{label}: access settings are not supported; "
+                "permissions come from the source system."
+            )
+        return self
 
 
 class OpenRAGConfig(BaseModel):

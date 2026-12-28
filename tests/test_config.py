@@ -15,7 +15,7 @@ def test_env_expansion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_file = tmp_path / "openrag.yaml"
     cfg_file.write_text(
         "vector_store: {type: pgvector, url: '${VS_URL}'}\n"
-        "sources:\n  - {type: files, name: d, options: {path: /tmp}}\n"
+        "sources:\n  - {type: files, name: d, options: {path: /tmp}, access: {public: true}}\n"
     )
     cfg = load_config(cfg_file)
     assert cfg.vector_store.url == "postgresql://x"
@@ -47,3 +47,12 @@ def test_real_environment_wins_over_dotenv(tmp_path: Path, monkeypatch: pytest.M
     )
     monkeypatch.chdir(tmp_path)
     assert load_config("openrag.yaml").vector_store.url == "postgresql://from-env"
+
+
+def test_config_file_with_unprotected_source_is_refused(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    cfg_file = tmp_path / "openrag.yaml"
+    cfg_file.write_text("sources:\n  - {type: files, name: private-notes, options: {path: /tmp}}\n")
+    with pytest.raises(ValidationError, match="private-notes"):
+        load_config(cfg_file)

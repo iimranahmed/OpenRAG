@@ -11,7 +11,7 @@ import typer
 from openrag import __version__
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
-from openrag.core.config import SourceConfig, load_config
+from openrag.core.config import AccessConfig, SourceConfig, load_config
 from openrag.core.interfaces import ChunkStore
 from openrag.core.models import Principal, SourceType
 from openrag.embeddings import HashEmbedder
@@ -55,7 +55,13 @@ def search(
     async def run() -> None:
         stores: list[ChunkStore] = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
         conn = build_connector(
-            SourceConfig(type=source_type, name=path.name, options={"path": str(path)})
+            SourceConfig(
+                type=source_type,
+                name=path.name,
+                options={"path": str(path)},
+                # In-memory index inside this process: only the person running it can query it.
+                access=AccessConfig(public=True),
+            )
         )
         result = await ingest(conn, TextChunker(), stores)
         typer.echo(f"indexed {result.documents} documents / {result.chunks} chunks\n")

@@ -83,16 +83,16 @@ refused, both named; add access → starts (spec US2).
 
 ### Tests for User Story 2 (MANDATORY - write first) ⚠️
 
-- [ ] T011 [P] [US2] Unit tests in tests/test_config.py for the `data-model.md` `SourceConfig.access` rules: files/git without access → error containing the source name and the fix; access granting no one (`public: false`, no users, no groups) → error naming the source; access on another type (e.g. `jira`) → "not supported" error; two bad sources → one error naming both; `public: true` with users/groups accepted; messages match contracts/source-access-config.md (Startup errors)
-- [ ] T012 [P] [US2] Tests in tests/test_config.py and tests/test_api.py: `load_config()` on a YAML file with a files source lacking access raises, and `create_app()` with such a config refuses to start (FR-004); `test_example_config_parses` keeps passing with the updated example
-- [ ] T013 [P] [US2] CLI test in a new tests/test_cli.py using Typer's `CliRunner`: `openrag search QUERY --path DIR` still indexes and returns results, proving the CLI's throwaway source sets explicit public access (research R7, SC-004)
+- [X] T011 [P] [US2] Unit tests in tests/test_access_config.py (with the AccessConfig tests) for the `data-model.md` `SourceConfig.access` rules: files/git without access → error containing the source name and the fix; access granting no one (`public: false`, no users, no groups) → error naming the source; access on another type (e.g. `jira`) → "not supported" error; two bad sources → one error naming both; `public: true` with users/groups accepted; messages match contracts/source-access-config.md (Startup errors)
+- [X] T012 [P] [US2] Tests in tests/test_config.py and tests/test_api.py: `load_config()` on a YAML file with a files source lacking access raises, and `create_app()` with such a config refuses to start (FR-004); `test_example_config_parses` keeps passing with the updated example
+- [X] T013 [P] [US2] CLI test in a new tests/test_cli.py using Typer's `CliRunner`: `openrag search QUERY --path DIR` still indexes and returns results, proving the CLI's throwaway source sets explicit public access (research R7, SC-004)
 
 ### Implementation for User Story 2
 
-- [ ] T014 [US2] Add the `SourceConfig` model validator in src/openrag/core/config.py: access required and must grant someone for `files`/`git`; rejected for other types; messages per contracts/source-access-config.md naming the source (research R2). Remove the `TODO(US2)` fallback in src/openrag/connectors/files.py so a connector cannot be built without access
-- [ ] T015 [US2] In src/openrag/cli.py give the `search --path` source `access={"public": True}` with a comment explaining it is a single-process, in-memory index (research R7)
-- [ ] T016 [P] [US2] Update openrag.yaml.example: `local-docs` gets `access: {public: true}`; the commented git example shows `access: {groups: [...], users: [...]}`
-- [ ] T017 [US2] Update existing tests that build files sources without access so they pass `access` explicitly: tests/test_api.py (`client` fixture), tests/test_connectors.py, tests/test_pgvector.py (`test_api_end_to_end_with_pgvector`), tests/test_config.py (inline YAML in `test_env_expansion`). Run `make lint typecheck test` and `make test-integration`; T011–T013 pass
+- [X] T014 [US2] Add the `SourceConfig` model validator in src/openrag/core/config.py: access required and must grant someone for `files`/`git`; rejected for other types; messages per contracts/source-access-config.md naming the source (research R2). Remove the `TODO(US2)` fallback in src/openrag/connectors/files.py so a connector cannot be built without access
+- [X] T015 [US2] In src/openrag/cli.py give the `search --path` source `access={"public": True}` with a comment explaining it is a single-process, in-memory index (research R7)
+- [X] T016 [P] [US2] Update openrag.yaml.example: `local-docs` gets `access: {public: true}`; the commented git example shows `access: {groups: [...], users: [...]}`
+- [X] T017 [US2] Update existing tests that build files sources without access so they pass `access` explicitly: tests/test_api.py (`client` fixture), tests/test_connectors.py, tests/test_pgvector.py (`test_api_end_to_end_with_pgvector`), tests/test_config.py (inline YAML in `test_env_expansion`). Run `make lint typecheck test` and `make test-integration`; T011–T013 pass
 
 **Checkpoint**: no files/git source can be indexed without explicit access.
 

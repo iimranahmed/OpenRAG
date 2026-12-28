@@ -46,12 +46,16 @@ sources:
     options:
       path: ./docs
       include: ["**/*.md", "**/*.txt"]
+    access: {public: true}       # required for files/git: who may see this source
 
   # - type: git
   #   name: my-service
   #   options:
   #     path: ~/code/my-service
   #     include: ["**/*.py", "**/*.md"]
+  #   access:                    # visible only to these users and groups
+  #     groups: [payments]
+  #     users: [alice]
 
   # - type: jira
   #   name: payments-jira

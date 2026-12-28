@@ -13,7 +13,12 @@ from openrag.worker.pipeline import ingest
 
 async def test_files_connector_and_incremental_sync(docs_dir: Path) -> None:
     conn = build_connector(
-        SourceConfig(type=SourceType.FILES, name="docs", options={"path": str(docs_dir)})
+        SourceConfig(
+            type=SourceType.FILES,
+            name="docs",
+            options={"path": str(docs_dir)},
+            access=AccessConfig(public=True),
+        )
     )
     store = InMemoryKeywordStore()
 
@@ -28,7 +33,12 @@ async def test_files_connector_and_incremental_sync(docs_dir: Path) -> None:
 
 async def test_reingest_replaces_old_chunks(docs_dir: Path) -> None:
     conn = build_connector(
-        SourceConfig(type=SourceType.FILES, name="docs", options={"path": str(docs_dir)})
+        SourceConfig(
+            type=SourceType.FILES,
+            name="docs",
+            options={"path": str(docs_dir)},
+            access=AccessConfig(public=True),
+        )
     )
     store = InMemoryKeywordStore()
     await ingest(conn, TextChunker(), [store])

@@ -277,6 +277,7 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
 
     from openrag.api.app import create_app
     from openrag.core.config import (
+        AccessConfig,
         EmbeddingConfig,
         OpenRAGConfig,
         SourceConfig,
@@ -290,7 +291,14 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
         embeddings=EmbeddingConfig(dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
-        sources=[SourceConfig(type=SourceType.FILES, name="docs", options={"path": str(docs_dir)})],
+        sources=[
+            SourceConfig(
+                type=SourceType.FILES,
+                name="docs",
+                options={"path": str(docs_dir)},
+                access=AccessConfig(public=True),
+            )
+        ],
     )
     try:
         with TestClient(create_app(cfg)) as client:  # runs lifespan: open()/close()

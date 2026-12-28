@@ -9,7 +9,7 @@ from pathlib import Path
 
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
-from openrag.core.models import ACL, Document, SourceType
+from openrag.core.models import Document, SourceType
 
 DEFAULT_INCLUDE = ["**/*.md", "**/*.txt", "**/*.rst"]
 
@@ -22,10 +22,12 @@ class FilesConnector:
         self.name = config.name
         self.root = Path(config.options["path"]).expanduser().resolve()
         self.include: list[str] = config.options.get("include", DEFAULT_INCLUDE)
-        # Every document gets the source's configured access (spec 001, ADR 0002).
-        # TODO(US2): a source without `access` is rejected by SourceConfig validation;
-        # until then it keeps the old public behaviour.
-        self.acl = config.access.to_acl() if config.access else ACL(public=True)
+        # Every document gets the source's configured access (spec 001, ADR 0008).
+        # SourceConfig validation guarantees it is set and grants someone.
+        if config.access is None:
+            raise ValueError(f"Source '{config.name}' has no access settings")
+        self.access = config.access
+        self.acl = config.access.to_acl()
         self._cursor: str | None = None
 
     def _paths(self) -> list[Path]:

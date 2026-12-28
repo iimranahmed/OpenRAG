@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from openrag.api.app import create_app
@@ -10,7 +11,12 @@ from openrag.core.models import SourceType
 def client(docs_dir: Path) -> TestClient:
     cfg = OpenRAGConfig(
         sources=[
-            SourceConfig(type=SourceType.FILES, name="docs", options={"path": str(docs_dir)}),
+            SourceConfig(
+                type=SourceType.FILES,
+                name="docs",
+                options={"path": str(docs_dir)},
+                access=AccessConfig(public=True),
+            ),
             SourceConfig(type=SourceType.JIRA, name="jira"),
         ]
     )
@@ -54,3 +60,17 @@ def test_restricted_source_through_the_api(two_sources: tuple[Path, Path]) -> No
         assert c.post("/v1/search", json=query, headers=member).json()
         assert c.post("/v1/search", json=query, headers={"X-OpenRAG-User": "bob"}).json() == []
         assert c.post("/v1/search", json=query).json() == []  # no identity headers
+
+
+def test_app_refuses_to_start_with_an_unprotected_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic import ValidationError
+
+    cfg_file = tmp_path / "openrag.yaml"
+    cfg_file.write_text(
+        f"sources:\n  - {{type: git, name: secret-repo, options: {{path: {tmp_path}}}}}\n"
+    )
+    monkeypatch.setenv("OPENRAG_CONFIG", str(cfg_file))
+    with pytest.raises(ValidationError, match="secret-repo"):
+        create_app()

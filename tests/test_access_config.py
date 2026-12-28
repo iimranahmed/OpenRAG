@@ -76,3 +76,70 @@ def test_fingerprint_is_stable_and_order_independent() -> None:
 def test_fingerprint_changes_with_any_field(other: dict[str, object]) -> None:
     base = AccessConfig(users=["alice", "bob"], groups=["x", "y"])  # type: ignore[arg-type]
     assert AccessConfig(**other).fingerprint() != base.fingerprint()  # type: ignore[arg-type]
+
+
+# --- SourceConfig rules (US2, FR-004..FR-006; contracts/source-access-config.md)
+
+from openrag.core.config import OpenRAGConfig, SourceConfig  # noqa: E402
+from openrag.core.models import SourceType  # noqa: E402
+
+
+@pytest.mark.parametrize("stype", ["files", "git"])
+def test_files_and_git_sources_need_access(stype: str) -> None:
+    with pytest.raises(ValidationError) as exc:
+        SourceConfig(type=stype, name="private-notes", options={"path": "/tmp"})  # type: ignore[arg-type]
+    msg = str(exc.value)
+    assert "Source 'private-notes'" in msg and "has no access settings" in msg
+    assert "public: true" in msg  # says how to fix it
+
+
+@pytest.mark.parametrize("stype", ["files", "git"])
+def test_access_that_grants_no_one_is_rejected(stype: str) -> None:
+    with pytest.raises(ValidationError, match=r"Source 'repo' .*grants no one"):
+        SourceConfig(type=stype, name="repo", access=AccessConfig(public=False))  # type: ignore[arg-type]
+
+
+def test_access_on_a_source_with_its_own_permissions_is_rejected() -> None:
+    with pytest.raises(ValidationError, match=r"Source 'jira' \(jira\).*not supported"):
+        SourceConfig(type=SourceType.JIRA, name="jira", access=AccessConfig(public=True))
+    assert SourceConfig(type=SourceType.JIRA, name="jira").access is None
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        {"users": "alice"},  # string instead of a list
+        {"user": ["alice"]},  # unknown key
+        {"public": "yes"},  # not a boolean
+        {"groups": ["eng", " "]},  # empty name
+    ],
+)
+def test_malformed_access_errors_name_the_source(access: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match="Source 'billing'"):
+        SourceConfig.model_validate(
+            {"type": "files", "name": "billing", "options": {"path": "/tmp"}, "access": access}
+        )
+
+
+def test_every_bad_source_is_reported_at_once() -> None:
+    with pytest.raises(ValidationError) as exc:
+        OpenRAGConfig.model_validate(
+            {
+                "sources": [
+                    {"type": "files", "name": "first-bad"},
+                    {"type": "files", "name": "ok", "access": {"public": True}},
+                    {"type": "git", "name": "second-bad", "access": {}},
+                ]
+            }
+        )
+    msg = str(exc.value)
+    assert "first-bad" in msg and "second-bad" in msg and "'ok'" not in msg
+
+
+def test_public_with_named_users_is_accepted() -> None:
+    s = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        access=AccessConfig(public=True, users={"alice"}),
+    )
+    assert s.access is not None and s.access.to_acl().public
