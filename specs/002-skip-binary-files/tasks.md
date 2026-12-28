@@ -52,14 +52,14 @@ the sync succeeds and the text is searchable (spec US1).
 
 ### Tests for User Story 1 (MANDATORY - write first) ⚠️
 
-- [ ] T004 [P] [US1] Unit tests in tests/test_connectors.py: a git repo with a tracked PNG and a Markdown file yields only the Markdown document, and `skipped()` reports `SkippedFile("logo.png", "binary")`; a files source with `include: ["**/*"]` behaves the same; a binary file named `notes.txt` is skipped; an extensionless text file (`Makefile`) and an empty file are indexed; a Latin-1 text file is indexed with replacement characters; a text file containing one NUL byte is skipped as binary; no emitted `Document.content` contains `\x00` (FR-001, FR-002, FR-005, FR-008)
-- [ ] T005 [P] [US1] Integration test in tests/test_pgvector.py: ingest a git repo containing a PNG and a text file into a real pgvector table through `GitConnector` + `ingest`; the sync completes and a public search for the text file's phrase returns it (FR-009, SC-001)
-- [ ] T006 [P] [US1] Unit test in tests/test_connectors.py for research R4: after a first sync, an incremental fetch with the returned cursor emits nothing and `skipped()` is `[]` (an unchanged binary file is not reported again); touching the binary file makes it reported again
+- [X] T004 [P] [US1] Unit tests in tests/test_connectors.py: a git repo with a tracked PNG and a Markdown file yields only the Markdown document, and `skipped()` reports `SkippedFile("logo.png", "binary")`; a files source with `include: ["**/*"]` behaves the same; a binary file named `notes.txt` is skipped; an extensionless text file (`Makefile`) and an empty file are indexed; a Latin-1 text file is indexed with replacement characters; a text file containing one NUL byte is skipped as binary; no emitted `Document.content` contains `\x00` (FR-001, FR-002, FR-005, FR-008)
+- [X] T005 [P] [US1] Integration test in tests/test_pgvector.py: ingest a git repo containing a PNG and a text file into a real pgvector table through `GitConnector` + `ingest`; the sync completes and a public search for the text file's phrase returns it (FR-009, SC-001)
+- [X] T006 [P] [US1] Unit test in tests/test_connectors.py for research R4: after a first sync, an incremental fetch with the returned cursor emits nothing and `skipped()` is `[]` (an unchanged binary file is not reported again); touching the binary file makes it reported again
 
 ### Implementation for User Story 1
 
-- [ ] T007 [US1] In src/openrag/connectors/files.py read each file's bytes once; if they contain `b"\x00"`, record `SkippedFile(rel, "binary")`, log a WARNING `source <name>: skipped <rel> (binary)`, advance the cursor timestamp, and continue; otherwise decode UTF-8 with `errors="replace"` and emit the document as before. Reset the skip list at the start of each `fetch()` (research R1, R4). T004–T006 pass
-- [ ] T008 [US1] Confirm src/openrag/connectors/git.py needs no change (it inherits T007); run `make lint typecheck test` and `make test-integration`
+- [X] T007 [US1] In src/openrag/connectors/files.py read each file's bytes once; if they contain `b"\x00"`, record `SkippedFile(rel, "binary")`, log a WARNING `source <name>: skipped <rel> (binary)`, advance the cursor timestamp, and continue; otherwise decode UTF-8 with `errors="replace"` and emit the document as before. Reset the skip list at the start of each `fetch()` (research R1, R4). T004–T006 pass
+- [X] T008 [US1] Confirm src/openrag/connectors/git.py needs no change (it inherits T007); run `make lint typecheck test` and `make test-integration`
 
 **Checkpoint**: repositories with binary files index successfully.
 

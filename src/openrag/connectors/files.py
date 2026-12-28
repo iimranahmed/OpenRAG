@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 import mimetypes
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
 from openrag.core.models import Document, SkippedFile, SourceType
+
+log = logging.getLogger(__name__)
 
 DEFAULT_INCLUDE = ["**/*.md", "**/*.txt", "**/*.rst"]
 _ACCESS_TAG = "|access="
@@ -67,22 +71,33 @@ class FilesConnector:
             return 0.0
         return float(mtime)
 
+    def _skip(self, rel: str, reason: Literal["binary", "unreadable"], detail: str = "") -> None:
+        self._skipped.append(SkippedFile(path=rel, reason=reason))
+        log.warning("source %s: skipped %s (%s)%s", self.name, rel, reason, detail)
+
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
         self._check_root()  # before yielding anything: a failed sync writes nothing
         since_ts = self._since_timestamp(since)
         latest = since_ts
+        self._skipped = []
         for path in self._paths():
             mtime = path.stat().st_mtime
             if mtime <= since_ts:
                 continue
-            latest = max(latest, mtime)
             rel = path.relative_to(self.root).as_posix()
+            data = path.read_bytes()
+            latest = max(latest, mtime)
+            # Binary content (spec 002, research R1): a NUL byte anywhere. This also
+            # guarantees no NUL reaches the store, which Postgres rejects.
+            if b"\x00" in data:
+                self._skip(rel, "binary")
+                continue
             yield Document(
                 id=f"{self.name}:{rel}",
                 source=self.source_type,
                 source_name=self.name,
                 title=rel,
-                content=path.read_text(encoding="utf-8", errors="replace"),
+                content=data.decode("utf-8", errors="replace"),
                 url=path.as_uri(),
                 mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
                 metadata={"path": rel},

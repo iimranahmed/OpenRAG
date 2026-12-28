@@ -816,3 +816,33 @@ def test_failed_resync_leaves_indexed_rows_untouched(tmp_path) -> None:  # type:
     finally:
         with connect(PG_URL, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def test_git_repo_with_binary_files_syncs_and_text_is_searchable(store, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Spec 002 FR-009 / SC-001: a binary file must not fail the sync (Postgres rejects NUL)."""
+    import subprocess
+
+    from openrag.chunking import TextChunker
+    from openrag.connectors import build_connector
+    from openrag.core.config import AccessConfig, SourceConfig
+    from openrag.core.models import SourceType
+    from openrag.worker.pipeline import ingest
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "notes.md").write_text("# Notes\n\nThe quokka ledger reconciliation.\n")
+    (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    conn = build_connector(
+        SourceConfig(
+            type=SourceType.GIT,
+            name="repo",
+            options={"path": str(repo)},
+            access=AccessConfig(public=True),
+        )
+    )
+    result = await ingest(conn, TextChunker(), [store])
+    assert result.documents == 1
+    hits = await store.search("quokka ledger", Principal(user_id="anyone"), 5)
+    assert hits and "quokka ledger" in hits[0].chunk.content

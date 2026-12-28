@@ -236,3 +236,90 @@ def test_connectors_without_skips_report_none(stype: SourceType) -> None:
 
 def test_files_connector_reports_no_skips_before_a_fetch(docs_dir: Path) -> None:
     assert files_conn(docs_dir, public=True).skipped() == []
+
+
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+
+
+def _git_repo(path: Path, files: dict[str, bytes]) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    for name, data in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_bytes(data)
+    subprocess.run(["git", "-C", str(path), "add", "."], check=True)
+    return path
+
+
+def git_conn(path: Path):  # type: ignore[no-untyped-def]
+    return build_connector(
+        SourceConfig(
+            type=SourceType.GIT,
+            name="repo",
+            options={"path": str(path)},
+            access=AccessConfig(public=True),
+        )
+    )
+
+
+async def test_git_repo_with_a_png_indexes_only_text(tmp_path: Path) -> None:
+    from openrag.core.models import SkippedFile
+
+    repo = _git_repo(
+        tmp_path / "r", {"notes.md": b"# Notes\n\nThe quokka ledger.\n", "logo.png": PNG}
+    )
+    conn = git_conn(repo)
+    docs = [d async for d in conn.fetch()]
+    assert [d.title for d in docs] == ["notes.md"]
+    assert conn.skipped() == [SkippedFile(path="logo.png", reason="binary")]
+
+
+async def test_files_source_including_everything_skips_binaries(tmp_path: Path) -> None:
+    (tmp_path / "notes.md").write_text("hello")
+    (tmp_path / "logo.png").write_bytes(PNG)
+    conn = build_connector(
+        SourceConfig(
+            type=SourceType.FILES,
+            name="all",
+            options={"path": str(tmp_path), "include": ["**/*"]},
+            access=AccessConfig(public=True),
+        )
+    )
+    assert [d.title async for d in conn.fetch()] == ["notes.md"]
+    assert [s.path for s in conn.skipped()] == ["logo.png"]
+
+
+async def test_detection_is_by_content_not_name(tmp_path: Path) -> None:
+    files = {
+        "notes.txt": b"\x7fELF\x02\x01\x01\x00\x00\x00binary",  # binary with a text name
+        "Makefile": b"all:\n\techo hi\n",  # text without an extension
+        "empty.md": b"",
+        "latin1.txt": "café crème".encode("latin-1"),
+        "stray-nul.md": b"# Title\n\nAlmost text\x00 but not quite.\n",
+    }
+    repo = _git_repo(tmp_path / "r", files)
+    conn = git_conn(repo)
+    docs = {d.title: d for d in [d async for d in conn.fetch()]}
+    assert set(docs) == {"Makefile", "empty.md", "latin1.txt"}
+    assert docs["latin1.txt"].content == "caf\ufffd cr\ufffdme"  # replaced, still indexed
+    assert sorted((s.path, s.reason) for s in conn.skipped()) == [
+        ("notes.txt", "binary"),
+        ("stray-nul.md", "binary"),
+    ]
+    assert not any("\x00" in d.content for d in docs.values())  # FR-005
+
+
+async def test_unchanged_binary_is_not_reported_again(tmp_path: Path) -> None:
+    import os
+
+    repo = _git_repo(tmp_path / "r", {"notes.md": b"text", "logo.png": PNG})
+    first = git_conn(repo)
+    _ = [d async for d in first.fetch()]
+    again = git_conn(repo)
+    assert [d async for d in again.fetch(since=first.cursor())] == []
+    assert again.skipped() == []
+    future = os.stat(repo / "logo.png").st_mtime + 10
+    os.utime(repo / "logo.png", (future, future))  # touched: considered again
+    third = git_conn(repo)
+    _ = [d async for d in third.fetch(since=first.cursor())]
+    assert [s.path for s in third.skipped()] == ["logo.png"]
