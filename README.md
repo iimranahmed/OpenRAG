@@ -520,15 +520,31 @@ live in [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
 | Board column | Step | In Claude Code |
 |---|---|---|
 | **Backlog** | An issue describes the need | — |
-| **Spec** | Write `specs/NNN-feature/spec.md` (what & why, acceptance criteria) | `/speckit-specify`, `/speckit-clarify` |
-| **Planned** | Technical plan and task list, checked against the constitution | `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze` |
-| **In progress** | Implement on a feature branch, test-first | `/speckit-implement` |
+| **Spec** | From an up-to-date `main`: create the feature branch, then write `specs/NNN-feature/spec.md` (what & why, acceptance criteria) on it | `/speckit-specify` (creates the branch first), `/speckit-clarify` |
+| **Planned** | Technical plan and task list (tests mandatory), checked against the constitution | `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze` |
+| **In progress** | Implement on the same branch, test-first | `/speckit-implement` |
 | **In review** | Pull request with `Closes #N`; CI and code review clean | — |
 | **Done** | Merged (moved automatically) | — |
 
 Setup for contributors: install [uv](https://docs.astral.sh/uv/), then
 `uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@v1.5.1`.
-The Spec Kit skills are already in `.claude/skills/`.
+The Spec Kit skills, including the git extension that creates the feature branch, are
+already in `.claude/skills/` and `.specify/extensions/`.
+
+**Resuming or switching features.** Spec Kit remembers the active feature in
+`.specify/feature.json`, which is local (gitignored) and does *not* follow `git switch`.
+After cloning, or when moving between feature branches, point it at the right spec
+before running `/speckit-plan`, `/speckit-tasks` or `/speckit-implement`:
+
+```bash
+git switch 003-git-connector-acl
+export SPECIFY_FEATURE_DIRECTORY=specs/003-git-connector-acl   # also saved to feature.json
+# or set it directly:
+echo '{"feature_directory": "specs/003-git-connector-acl"}' > .specify/feature.json
+```
+
+Otherwise the commands fail with `Feature directory not found` (fresh clone) or quietly
+use the previous feature's directory (after switching).
 
 ---
 

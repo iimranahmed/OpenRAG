@@ -13,6 +13,11 @@ A connector MUST mirror source permissions; it MUST NOT default to public for a 
 that has access control. Any change touching retrieval, ingestion or ACLs needs a test
 proving that hidden content stays hidden.
 
+**Known deviation:** the `files` and `git` connectors mark every document public, so an
+indexed private repository or folder is visible to all users. Tracked as P0 in
+[#17](https://github.com/iimranahmed/OpenRAG/issues/17); until it is fixed, index only
+content every OpenRAG user may see.
+
 ### II. Source-Aware, Pluggable Components
 Sources, parsers, chunkers, embedders, stores and models sit behind the protocols in
 `src/openrag/core/interfaces.py` and are chosen in `openrag.yaml`. Each source is handled
@@ -25,15 +30,19 @@ Behaviour is specified by tests written with or before the code. Bug fixes inclu
 regression test that fails without the fix. Code that talks to Postgres/pgvector (or any
 other store) is tested against the real service, not mocks: integration tests run in CI
 and locally via `make test-integration`. Timing-dependent tests MUST be shown to pass
-repeatedly before merge.
+repeatedly before merge. Every `tasks.md` MUST include test tasks ahead of the
+implementation tasks they cover, even when the spec doesn't mention tests (the project's
+tasks template in `.specify/templates/overrides/` enforces this; Spec Kit's own skill text
+still calls tests optional, and this principle overrides it).
 
-### IV. Safe, Online Schema Changes
-Startup MUST NOT run long or blocking work on existing data. Schema changes on a
-populated table are metadata-only, run under a short `lock_timeout`, and are skipped
-entirely when nothing needs changing. Backfills run in the background, in batches,
-resumable, and coordinated between instances. Indexes on existing tables are built
-`CONCURRENTLY`. Changes MUST stay correct while old and new versions run side by side
-(rolling upgrades) and with more than one instance.
+### IV. Check-Only Startup; Rebuild by Re-Sync
+The index is derived data: it can always be rebuilt from the sources. Startup creates a
+missing table with its full schema, and only *checks* an existing one: it MUST NOT
+alter, backfill or rebuild existing data. If the table doesn't match the configuration
+(embedding size, full-text setup), startup fails with a clear error that names the fix:
+drop the table (or point at a new one) and sync again. Schema creation MUST be safe when
+several instances start at once. In-place migrations of existing data are out of scope
+until a spec makes the case for them and amends this principle.
 
 ### V. Simplicity and Honesty
 Build the smallest thing that meets the spec; no speculative abstractions. Documentation
@@ -59,12 +68,16 @@ fallbacks.
 
 1. **Board first:** every piece of work is an issue on the OpenRAG GitHub Project
    (Backlog → Spec → Planned → In progress → In review → Done).
-2. **Specify:** `/speckit-specify` (and `/speckit-clarify` for open questions) produces
-   `specs/NNN-feature/spec.md` — what and why, with acceptance criteria, no implementation.
-   Link it in the issue's **Spec** field; card moves to **Spec**.
-3. **Plan:** `/speckit-plan` and `/speckit-tasks` produce `plan.md` and `tasks.md`, checked
-   against this constitution (`/speckit-analyze` recommended). Card moves to **Planned**.
-4. **Implement:** on a feature branch, `/speckit-implement`, test-first. Card moves to
+2. **Branch, then specify:** start from an up-to-date `main`. `/speckit-specify` first
+   creates the feature branch `NNN-short-name` (Spec Kit git extension, `before_specify`
+   hook), then writes `specs/NNN-feature/spec.md` on it — what and why, with acceptance
+   criteria, no implementation. `/speckit-clarify` resolves open questions. Spec, plan,
+   tasks and code all live on that one branch; nothing is written on `main`. Link the
+   spec in the issue's **Spec** field; card moves to **Spec**.
+3. **Plan:** `/speckit-plan` and `/speckit-tasks` produce `plan.md` and `tasks.md` (with
+   test tasks, Principle III), checked against this constitution (`/speckit-analyze`
+   recommended). Card moves to **Planned**.
+4. **Implement:** on the same branch, `/speckit-implement`, test-first. Card moves to
    **In progress**.
 5. **Review:** open a PR that says `Closes #N`; CI and a code review must be clean before
    merge, and review findings are fixed with regression tests. Card moves to **In review**,
@@ -78,4 +91,4 @@ justification. Amendments are made by pull request that updates this file and it
 version (MAJOR: principle removed or redefined; MINOR: principle or section added;
 PATCH: wording), together with any templates or docs they affect.
 
-**Version**: 0.1.0 (draft) | **Ratified**: _pending review_ | **Last Amended**: 2026-12-27
+**Version**: 0.2.0 (draft) | **Ratified**: _pending review_ | **Last Amended**: 2026-12-28
