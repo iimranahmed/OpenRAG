@@ -9,7 +9,7 @@ from typing import Protocol
 from openrag.core.config import GenerationConfig
 from openrag.core.interfaces import LLM
 from openrag.core.models import Answer, Principal, ScoredChunk, SourceType
-from openrag.generation.citations import finalize
+from openrag.generation.citations import NO_ANSWER_MESSAGE, finalize
 from openrag.generation.prompt import (
     SYSTEM_PROMPT,
     build_user_message,
@@ -63,6 +63,12 @@ class Answerer:
             wanted = set(sources)
             hits = [h for h in hits if source_name_of(h) in wanted]  # FR-004, research R6
         documents = group_passages(self._select(hits), self.source_types)
+        if not documents:  # nothing the caller may see: say so, don't ask the model (FR-007)
+            return Answer(
+                answer=NO_ANSWER_MESSAGE,
+                citations=[],
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            )
         reply = await self.llm.complete(SYSTEM_PROMPT, build_user_message(question, documents))
         text, citations = finalize(reply, documents)
         return Answer(
