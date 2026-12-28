@@ -23,7 +23,7 @@ choices are in [`docs/adr/`](adr/README.md).
 | 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | ~~[#17](https://github.com/iimranahmed/OpenRAG/issues/17)~~ ✅, ~~[#20](https://github.com/iimranahmed/OpenRAG/issues/20)~~ ✅, [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P1 | M |
 | 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | [#5](https://github.com/iimranahmed/OpenRAG/issues/5), [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
 | 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), ~~[#22](https://github.com/iimranahmed/OpenRAG/issues/22)~~ ✅ | P2 | M, M |
-| 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | 🧱 | [#3](https://github.com/iimranahmed/OpenRAG/issues/3) | P0 | L |
+| 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | ✅ | ~~[#3](https://github.com/iimranahmed/OpenRAG/issues/3)~~ ✅, [#30](https://github.com/iimranahmed/OpenRAG/issues/30) | P2 | M |
 | 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | ~~[#13](https://github.com/iimranahmed/OpenRAG/issues/13)~~ ✅, ~~[#21](https://github.com/iimranahmed/OpenRAG/issues/21)~~ ✅ | — | — |
 | 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🧱 | [#4](https://github.com/iimranahmed/OpenRAG/issues/4) | P0 | L |
 | 2 | [F2.2 Jira connector](#f22-jira-connector) | 🧱 | [#7](https://github.com/iimranahmed/OpenRAG/issues/7) | P1 | L |
@@ -72,7 +72,7 @@ nothing should be exposed beyond a developer machine without it.
 
 1. ~~**#17 Connector ACLs**~~ (done, ADR 0008) and ~~**#20 binary files in Git**~~
    (done, ADR 0009).
-2. **#3 Answer generation** (P0, L): turns search into the product's core promise.
+2. ~~**#3 Answer generation**~~ (done, ADR 0010).
 3. **#5 Sync state + #6 deletions** (P1): makes indexes trustworthy over time.
 4. **#4 Authentication** (P0, L): required before any shared deployment.
 5. **#9 PDF/Office**, then **#7 Jira** and **#8 Confluence** (P1): first enterprise sources.
@@ -131,8 +131,9 @@ nothing should be exposed beyond a developer machine without it.
 | Detect an embedding model change, not just a size change | ✅ | #22 (spec 005) |
 
 ### F1.5 Answer generation with citations
-🧱 Stub: `POST /v1/query` returns 501; `generation/` is empty; `LLM` protocol, `Answer`
-and `Citation` models exist. Issue #3 (P0, L).
+✅ Done (#3, ADR 0010): `POST /v1/query` answers from the passages the caller may see,
+with checked `[n]` citations, "no answer found" when the sources don't cover it, and
+Claude or any OpenAI-compatible model. Open: streaming (#30), groundedness scoring (F3.2).
 
 Breakdown: provider-agnostic LLM client (OpenAI-compatible first) · prompt that uses
 only retrieved, permission-filtered chunks · citations linking each claim to chunks and
@@ -145,7 +146,7 @@ groundedness check (later, with F3.2).
 | Capability | Status | Issue |
 |---|---|---|
 | API: `GET /v1/health`, `GET /v1/sources`, `POST /v1/sources/{name}/sync`, `POST /v1/search`; interactive page at `/docs` | ✅ | |
-| API: `POST /v1/query` | 🧱 returns 501 | → F1.5 (#3) |
+| API: `POST /v1/query` | ✅ | #3 (streaming: #30) |
 | API: `POST /v1/sources` (register a source), `DELETE /v1/sources/{id}` (remove a source and its data) | ⬜ listed in the README, not implemented | _none yet_ |
 | API: `GET /v1/documents/{id}` (document and its chunks) | ⬜ listed in the README, not implemented | _none yet_ |
 | API: `POST /v1/feedback` (answer feedback) | ⬜ listed in the README, not implemented | _none yet_ (with F1.5 / F3.2) |

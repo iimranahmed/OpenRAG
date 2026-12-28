@@ -33,6 +33,7 @@ Workflow step 3).
 | [0007](0007-spec-driven-development-with-spec-kit.md) | Spec-driven development with Spec Kit and a GitHub Projects board | Accepted |
 | [0008](0008-per-source-access-settings.md) | Per-source access settings for sources without their own permissions | Accepted |
 | [0009](0009-connectors-skip-and-report.md) | Connectors skip items they can't index and report them; one bad item never fails a sync | Accepted |
+| [0010](0010-answer-generation.md) | Answer generation: grounded prompts, numbered citations, pluggable providers | Accepted |
 
 ADRs 0001–0007 were written on 2026-12-28, after the fact, from the code, commit
 history and pull request reviews. Their dates are when each decision was made.

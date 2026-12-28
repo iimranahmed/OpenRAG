@@ -151,9 +151,9 @@ missing key → 503 on `/v1/query` while search works (spec US4).
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T027 [P] Write docs/adr/0010-answer-generation.md (Accepted on merge): grounded prompt and citation contract, only the caller's retrieved passages reach the model, provider adapters (Anthropic with fallbacks and no temperature; OpenAI-compatible), keyless dev/test, streaming deferred; add it to docs/adr/README.md (research R11)
-- [ ] T028 [P] Configuration and packaging: `llm` and `generation` settings with comments in openrag.yaml.example; key comments in .env.example; deploy/Dockerfile installs `.[postgres,anthropic]`
-- [ ] T029 [P] README.md: `/v1/query` usage with a real example response, setup (credentials, extra, local OpenAI-compatible models), the error table, the no-answer behaviour; remove "supports streaming" and point to #30; move answer generation out of "planned" in the status table; upgrade note (re-sync for citation titles and links). docs/feature-breakdown.md: F1.5 ✅ (#3), summary and suggested order updated
+- [X] T027 [P] Write docs/adr/0010-answer-generation.md (Accepted on merge): grounded prompt and citation contract, only the caller's retrieved passages reach the model, provider adapters (Anthropic with fallbacks and no temperature; OpenAI-compatible), keyless dev/test, streaming deferred; add it to docs/adr/README.md (research R11)
+- [X] T028 [P] Configuration and packaging: `llm` and `generation` settings with comments in openrag.yaml.example; key comments in .env.example; deploy/Dockerfile installs `.[postgres,anthropic]`
+- [X] T029 [P] README.md: `/v1/query` usage with a real example response, setup (credentials, extra, local OpenAI-compatible models), the error table, the no-answer behaviour; remove "supports streaming" and point to #30; move answer generation out of "planned" in the status table; upgrade note (re-sync for citation titles and links). docs/feature-breakdown.md: F1.5 ✅ (#3), summary and suggested order updated
 - [ ] T030 Run specs/003-answer-generation/quickstart.md: steps 1 and 3 always (keyless 503 with search working, stream 400, no-answer, restricted source); step 2 only if credentials are available; record what was and wasn't run
 - [ ] T031 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times in a row; open the PR with `Closes #3`, request reviews from `abhinickz` and `tushar-karanje`, and move the board card to **In review**
 
