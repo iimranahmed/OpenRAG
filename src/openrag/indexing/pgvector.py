@@ -21,6 +21,7 @@ Requires the `postgres` extra: pip install "openrag[postgres]".
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -101,6 +102,13 @@ _COLUMNS = """id, document_id, position, parent_id, content, metadata, entities,
        acl_public, acl_users, acl_groups"""
 
 
+# Postgres truncates identifiers to 63 bytes. The longest derived name is
+# "<table>_embedding_hnsw_idx" (20 extra characters), so 40 leaves room to spare; names
+# are restricted to plain lowercase identifiers so derived names never need quoting rules.
+_MAX_TABLE_NAME = 40
+_TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+
+
 class SchemaMismatchError(ValueError):
     """The existing table doesn't match the configuration and must be rebuilt."""
 
@@ -126,6 +134,11 @@ class PgVectorStore:
         ef_search: int = 100,
         text_search_config: str | None = _DEFAULT_TEXT_SEARCH_CONFIG,
     ) -> None:
+        if len(table) > _MAX_TABLE_NAME or not _TABLE_NAME.fullmatch(table):
+            raise ValueError(
+                f"Invalid table name {table!r}: use lowercase letters, digits and underscores, "
+                f"starting with a letter or underscore, at most {_MAX_TABLE_NAME} characters."
+            )
         self.dsn = dsn
         self.text_search_config = text_search_config
         self.embedder = embedder

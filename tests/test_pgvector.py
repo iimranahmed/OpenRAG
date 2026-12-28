@@ -178,23 +178,32 @@ async def test_reopen_with_equivalent_config_spelling(spelling: str) -> None:
             await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
-async def test_mismatch_checks_work_for_mixed_case_table_names() -> None:
+@pytest.mark.parametrize("name", ["x" * 41, "MyChunks", "1chunks", "chunks-v2", 'a"b', ""])
+def test_invalid_table_names_are_rejected(name: str) -> None:
+    from openrag.indexing.pgvector import PgVectorStore
+
+    with pytest.raises(ValueError, match="Invalid table name"):
+        PgVectorStore("postgresql://unused", HashEmbedder(dimensions=64), table=name)
+
+
+async def test_longest_allowed_table_name_reopens_cleanly(caplog) -> None:  # type: ignore[no-untyped-def]
+    """Derived trigger/index names must fit Postgres' 63-byte limit, or the checks on the
+    next start would look for names that were truncated at creation."""
+    import logging
+
     from psycopg import AsyncConnection, sql
 
     from openrag.indexing.pgvector import PgVectorStore
 
     assert PG_URL
-    table = f"Test_Mixed_{uuid.uuid4().hex[:8]}"
+    table = ("t" + uuid.uuid4().hex)[:40]
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
     try:
-        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table)
-        await s.open()
-        await s.close()
-        with pytest.raises(ValueError, match="text search config"):
-            await PgVectorStore(
-                PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config="simple"
-            ).open()
-        with pytest.raises(ValueError, match="64-dimension"):
-            await PgVectorStore(PG_URL, HashEmbedder(dimensions=32), table=table).open()
+        for _ in range(2):
+            s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table)
+            await s.open()
+            await s.close()
+        assert not [r for r in caplog.records if table in r.getMessage()]
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
             await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
