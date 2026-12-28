@@ -74,13 +74,13 @@ reports 1 document, `skipped_count` 2 with both paths and reasons; the log has 2
 
 ### Tests for User Story 2 (MANDATORY - write first) ⚠️
 
-- [ ] T009 [P] [US2] Unit tests in tests/test_connectors.py using `ingest`: 2 binary + 1 text → `documents == 1`, `skipped_count == 2`, `skipped` lists both with reason `binary`; 60 binary files + 1 text → `skipped_count == 60` and `len(skipped) == 50`; nothing skipped → `skipped_count == 0`, `skipped == []` (FR-006)
-- [ ] T010 [P] [US2] API test in tests/test_api.py: `POST /v1/sources/{name}/sync` on a source with a binary file returns `skipped_count` and `skipped` exactly as in contracts/sync-result.md
-- [ ] T011 [P] [US2] Log test in tests/test_connectors.py with `caplog`: one WARNING per skipped file, each containing the source name, the relative path and the reason (FR-007)
+- [X] T009 [P] [US2] Unit tests in tests/test_connectors.py using `ingest`: 2 binary + 1 text → `documents == 1`, `skipped_count == 2`, `skipped` lists both with reason `binary`; 60 binary files + 1 text → `skipped_count == 60` and `len(skipped) == 50`; nothing skipped → `skipped_count == 0`, `skipped == []` (FR-006)
+- [X] T010 [P] [US2] API test in tests/test_api.py: `POST /v1/sources/{name}/sync` on a source with a binary file returns `skipped_count` and `skipped` exactly as in contracts/sync-result.md
+- [X] T011 [P] [US2] Log test in tests/test_connectors.py with `caplog`: one WARNING per skipped file, each containing the source name, the relative path and the reason (FR-007)
 
 ### Implementation for User Story 2
 
-- [ ] T012 [US2] In src/openrag/worker/pipeline.py add `MAX_REPORTED_SKIPS = 50` and the `data-model.md` `SyncResult.skipped_count` and `SyncResult.skipped` fields; after the fetch loop, set them from `connector.skipped()` (count = full total, list = first 50). T009–T011 pass; run `make lint typecheck test`
+- [X] T012 [US2] In src/openrag/worker/pipeline.py add `MAX_REPORTED_SKIPS = 50` and the `data-model.md` `SyncResult.skipped_count` and `SyncResult.skipped` fields; after the fetch loop, set them from `connector.skipped()` (count = full total, list = first 50). T009–T011 pass; run `make lint typecheck test`
 
 **Checkpoint**: operators can see every skip and why.
 

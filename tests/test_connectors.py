@@ -323,3 +323,41 @@ async def test_unchanged_binary_is_not_reported_again(tmp_path: Path) -> None:
     third = git_conn(repo)
     _ = [d async for d in third.fetch(since=first.cursor())]
     assert [s.path for s in third.skipped()] == ["logo.png"]
+
+
+async def test_sync_result_reports_skipped_files(tmp_path: Path) -> None:
+    repo = _git_repo(
+        tmp_path / "r", {"notes.md": b"text", "a.png": PNG, "b.zip": b"PK\x03\x04\x00"}
+    )
+    result = await ingest(git_conn(repo), TextChunker(), [InMemoryKeywordStore()])
+    assert result.documents == 1
+    assert result.skipped_count == 2
+    assert sorted((s.path, s.reason) for s in result.skipped) == [
+        ("a.png", "binary"),
+        ("b.zip", "binary"),
+    ]
+
+
+async def test_sync_result_lists_at_most_50_skipped_files(tmp_path: Path) -> None:
+    files = {f"img{i:02d}.png": PNG for i in range(60)} | {"notes.md": b"text"}
+    result = await ingest(git_conn(_git_repo(tmp_path / "r", files)), TextChunker(), [])
+    assert result.skipped_count == 60
+    assert len(result.skipped) == 50
+
+
+async def test_sync_result_with_nothing_skipped(docs_dir: Path) -> None:
+    result = await ingest(files_conn(docs_dir, public=True), TextChunker(), [])
+    assert (result.skipped_count, result.skipped) == (0, [])
+
+
+async def test_each_skip_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    repo = _git_repo(tmp_path / "r", {"notes.md": b"text", "a.png": PNG, "b.png": PNG})
+    caplog.set_level(logging.WARNING, logger="openrag.connectors.files")
+    _ = [d async for d in git_conn(repo).fetch()]
+    lines = [r.getMessage() for r in caplog.records if "skipped" in r.getMessage()]
+    assert sorted(lines) == [
+        "source repo: skipped a.png (binary)",
+        "source repo: skipped b.png (binary)",
+    ]
