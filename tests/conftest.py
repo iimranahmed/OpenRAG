@@ -48,3 +48,14 @@ class FakeLLM:
 
     async def close(self) -> None:
         return None
+
+
+@pytest.fixture
+def no_llm_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make sure nothing can reach a real model: no keys, no `ant auth login` profile."""
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
