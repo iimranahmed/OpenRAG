@@ -58,16 +58,16 @@ an outsider gets nothing, in all three search modes (spec US1).
 
 ### Tests for User Story 1 (MANDATORY - write first) ⚠️
 
-- [ ] T004 [P] [US1] Unit tests in tests/test_connectors.py: `FilesConnector` and `GitConnector` stamp every `Document.acl` with the source's configured access (users-only, groups-only, users+groups, public); no document is public unless `access.public` is true
-- [ ] T005 [P] [US1] Unit tests in tests/test_vector_and_hybrid.py with in-memory stores: ingest a source restricted to group `payments` plus a public source; member sees restricted content; outsider (different user, no matching group) sees none of it via `InMemoryVectorStore`, `InMemoryKeywordStore` and `HybridRetriever`; a user listed by name (not in the group) sees it (spec US1 scenarios 1–4)
-- [ ] T006 [P] [US1] Integration tests in tests/test_pgvector.py against real pgvector: same scenarios as T005 through `PgVectorStore.search` (vector), `search_keyword` / `keyword_searcher()` (keyword) and `HybridRetriever` over both (hybrid), with restricted and public documents ingested through `FilesConnector` + `ingest` (FR-003, FR-010)
-- [ ] T007 [P] [US1] Integration test in tests/test_pgvector.py for FR-008 (research R6): index ~30 restricted chunks closer to the query than 5 public chunks; an outsider asking for `top_k=5` receives all 5 public chunks in vector and hybrid search
-- [ ] T008 [P] [US1] API test in tests/test_api.py: app with a files source `access: {groups: [eng]}`; after sync, `/v1/search` with `X-OpenRAG-User: alice`, `X-OpenRAG-Groups: eng` returns results and with `X-OpenRAG-User: bob` returns `[]` (quickstart step 3)
+- [X] T004 [P] [US1] Unit tests in tests/test_connectors.py: `FilesConnector` and `GitConnector` stamp every `Document.acl` with the source's configured access (users-only, groups-only, users+groups, public); no document is public unless `access.public` is true
+- [X] T005 [P] [US1] Unit tests in tests/test_vector_and_hybrid.py with in-memory stores: ingest a source restricted to group `payments` plus a public source; member sees restricted content; outsider (different user, no matching group) sees none of it via `InMemoryVectorStore`, `InMemoryKeywordStore` and `HybridRetriever`; a user listed by name (not in the group) sees it (spec US1 scenarios 1–4)
+- [X] T006 [P] [US1] Integration tests in tests/test_pgvector.py against real pgvector: same scenarios as T005 through `PgVectorStore.search` (vector), `search_keyword` / `keyword_searcher()` (keyword) and `HybridRetriever` over both (hybrid), with restricted and public documents ingested through `FilesConnector` + `ingest` (FR-003, FR-010)
+- [X] T007 [P] [US1] Integration test in tests/test_pgvector.py for FR-008 (research R6): index ~30 restricted chunks closer to the query than 5 public chunks; an outsider asking for `top_k=5` receives all 5 public chunks in vector and hybrid search
+- [X] T008 [P] [US1] API test in tests/test_api.py: app with a files source `access: {groups: [eng]}`; after sync, `/v1/search` with `X-OpenRAG-User: alice`, `X-OpenRAG-Groups: eng` returns results and with `X-OpenRAG-User: bob` returns `[]` (quickstart step 3)
 
 ### Implementation for User Story 1
 
-- [ ] T009 [US1] In src/openrag/connectors/files.py build the document ACL once from `data-model.md` `SourceConfig.access` via `AccessConfig.to_acl()` and attach it to every `Document`, replacing the hard-coded `ACL(public=True)` (research R4); until US2 lands, a source without `access` keeps today's public behaviour, marked with a `TODO(US2)` comment. T004–T008 pass
-- [ ] T010 [US1] Confirm src/openrag/connectors/git.py needs no change (it inherits T009); if it overrides document creation, apply the same ACL. Run `make lint typecheck test` and `make test-integration`
+- [X] T009 [US1] In src/openrag/connectors/files.py build the document ACL once from `data-model.md` `SourceConfig.access` via `AccessConfig.to_acl()` and attach it to every `Document`, replacing the hard-coded `ACL(public=True)` (research R4); until US2 lands, a source without `access` keeps today's public behaviour, marked with a `TODO(US2)` comment. T004–T008 pass
+- [X] T010 [US1] Confirm src/openrag/connectors/git.py needs no change (it inherits T009); if it overrides document creation, apply the same ACL. Run `make lint typecheck test` and `make test-integration`
 
 **Checkpoint**: restricted sources are enforced end to end; MVP of the security fix.
 

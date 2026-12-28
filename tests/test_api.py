@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from openrag.api.app import create_app
-from openrag.core.config import OpenRAGConfig, SourceConfig
+from openrag.core.config import AccessConfig, OpenRAGConfig, SourceConfig
 from openrag.core.models import SourceType
 
 
@@ -33,3 +33,24 @@ def test_unknown_and_unimplemented(docs_dir: Path) -> None:
     assert c.post("/v1/sources/nope/sync").status_code == 404
     assert c.post("/v1/sources/jira/sync").status_code == 501
     assert c.post("/v1/query", json={"question": "hi"}).status_code == 501
+
+
+def test_restricted_source_through_the_api(two_sources: tuple[Path, Path]) -> None:
+    restricted, _ = two_sources
+    cfg = OpenRAGConfig(
+        sources=[
+            SourceConfig(
+                type=SourceType.FILES,
+                name="ledger",
+                options={"path": str(restricted)},
+                access=AccessConfig(groups={"eng"}),
+            )
+        ]
+    )
+    with TestClient(create_app(cfg)) as c:
+        assert c.post("/v1/sources/ledger/sync").json()["documents"] == 1
+        query = {"query": "ledger reconciliation"}
+        member = {"X-OpenRAG-User": "alice", "X-OpenRAG-Groups": "eng"}
+        assert c.post("/v1/search", json=query, headers=member).json()
+        assert c.post("/v1/search", json=query, headers={"X-OpenRAG-User": "bob"}).json() == []
+        assert c.post("/v1/search", json=query).json() == []  # no identity headers

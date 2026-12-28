@@ -22,6 +22,10 @@ class FilesConnector:
         self.name = config.name
         self.root = Path(config.options["path"]).expanduser().resolve()
         self.include: list[str] = config.options.get("include", DEFAULT_INCLUDE)
+        # Every document gets the source's configured access (spec 001, ADR 0002).
+        # TODO(US2): a source without `access` is rejected by SourceConfig validation;
+        # until then it keeps the old public behaviour.
+        self.acl = config.access.to_acl() if config.access else ACL(public=True)
         self._cursor: str | None = None
 
     def _paths(self) -> list[Path]:
@@ -48,7 +52,7 @@ class FilesConnector:
                 url=path.as_uri(),
                 mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
                 metadata={"path": rel},
-                acl=ACL(public=True),  # local files: visible to every OpenRAG user
+                acl=self.acl.model_copy(deep=True),
                 updated_at=datetime.fromtimestamp(mtime, UTC),
             )
         self._cursor = str(latest)

@@ -477,3 +477,105 @@ async def test_missing_index_is_reported_not_rebuilt_at_startup(store, caplog) -
     async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
         row = await (await conn.execute("SELECT to_regclass(quote_ident(%s))", (idx,))).fetchone()
     assert row == (None,)  # not rebuilt during startup
+
+
+# --- Spec 001 (connector access): restricted sources stay hidden (FR-003, FR-008, FR-010)
+
+
+def _member() -> Principal:
+    return Principal(user_id="carol", groups={"payments"})
+
+
+async def _ingest_two_sources(store, restricted, public, restricted_access):  # type: ignore[no-untyped-def]
+    from openrag.chunking import TextChunker
+    from openrag.connectors import build_connector
+    from openrag.core.config import AccessConfig, SourceConfig
+    from openrag.core.models import SourceType
+    from openrag.worker.pipeline import ingest
+
+    for name, path, access in (
+        ("ledger", restricted, restricted_access),
+        ("lunch", public, {"public": True}),
+    ):
+        src = SourceConfig(
+            type=SourceType.FILES,
+            name=name,
+            options={"path": str(path)},
+            access=AccessConfig(**access),
+        )
+        await ingest(build_connector(src), TextChunker(), [store])
+
+
+def _searchers(store):  # type: ignore[no-untyped-def]
+    from openrag.retrieval import HybridRetriever
+
+    kw = store.keyword_searcher()
+    return {"vector": store, "keyword": kw, "hybrid": HybridRetriever([store, kw])}
+
+
+@pytest.mark.parametrize("mode", ["vector", "keyword", "hybrid"])
+async def test_restricted_source_is_hidden_from_outsiders(store, two_sources, mode) -> None:  # type: ignore[no-untyped-def]
+    from conftest import PUBLIC_TEXT, RESTRICTED_TEXT
+
+    restricted, public = two_sources
+    await _ingest_two_sources(
+        store, restricted, public, {"users": ["alice"], "groups": ["payments"]}
+    )
+    searcher = _searchers(store)[mode]
+
+    async def found(p: Principal, query: str) -> list[str]:
+        return [h.chunk.content for h in await searcher.search(query, p, 10)]
+
+    for allowed in (_member(), Principal(user_id="alice")):
+        assert any(RESTRICTED_TEXT in c for c in await found(allowed, "ledger reconciliation"))
+    for denied in (Principal(user_id="bob", groups={"eng"}), Principal(user_id="anonymous")):
+        hits = await found(denied, "ledger reconciliation payments vault")
+        assert not any(RESTRICTED_TEXT in c for c in hits)
+        assert any(PUBLIC_TEXT in c for c in await found(denied, "lunch menu"))
+
+
+@pytest.mark.parametrize("mode", ["vector", "keyword", "hybrid"])
+async def test_members_get_the_same_results_as_when_public(two_sources, mode) -> None:  # type: ignore[no-untyped-def]
+    """SC-005: restricting a source costs authorized users nothing."""
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    restricted, public = two_sources
+    results = []
+    for access in ({"public": True}, {"groups": ["payments"]}):
+        table = f"test_sc5_{uuid.uuid4().hex[:8]}"
+        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
+        await s.open()
+        try:
+            await _ingest_two_sources(s, restricted, public, access)
+            hits = await _searchers(s)[mode].search("ledger reconciliation", _member(), 10)
+            results.append([(h.chunk.id, round(h.score, 6)) for h in hits])
+        finally:
+            await s.close()
+            async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+                await conn.execute(sql.SQL("DROP TABLE {}").format(sql.Identifier(table)))
+    assert results[0] == results[1] and results[0]
+
+
+@pytest.mark.parametrize("mode", ["vector", "keyword", "hybrid"])
+async def test_hidden_rows_do_not_shrink_visible_results(store, mode) -> None:  # type: ignore[no-untyped-def]
+    """FR-008: many hidden chunks closer to the query than the visible ones.
+
+    300 restricted rows exceed hnsw.ef_search (100), so this exercises the index's
+    post-filtering, not just a sequential scan.
+    """
+    hidden = [
+        chunk(f"h{i}", f"hd{i}", f"vault ledger reconciliation entry {i}", ACL(groups={"payments"}))
+        for i in range(300)
+    ]
+    visible = [
+        chunk(f"v{i}", f"vd{i}", f"ledger notes for the public wiki page {i}", ACL(public=True))
+        for i in range(5)
+    ]
+    await store.upsert(hidden + visible)
+    hits = await _searchers(store)[mode].search(
+        "vault ledger reconciliation", Principal(user_id="bob"), 5
+    )
+    assert sorted(h.chunk.id for h in hits) == [f"v{i}" for i in range(5)]
