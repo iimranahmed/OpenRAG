@@ -432,7 +432,10 @@ sources:
 - `public` must be `true` or `false`; `users` and `groups` are lists of names, matched
   exactly against the caller's identity (dev mode: the `X-OpenRAG-User` and
   `X-OpenRAG-Groups` headers).
-- Access that grants no one is an error; to keep a source out of search, remove it.
+- Access that grants no one is an error.
+- Removing a source from `openrag.yaml` does not yet remove what was already indexed
+  from it: those chunks stay searchable under their old access until deleted
+  ([#6](https://github.com/iimranahmed/OpenRAG/issues/6)).
 - Sources with their own permissions (Jira, Confluence, databases) take access from
   the source system; `access` is rejected for them.
 - After changing a source's `access`, restart and sync it: the whole source is

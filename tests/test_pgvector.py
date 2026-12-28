@@ -571,8 +571,10 @@ async def test_members_get_the_same_results_as_when_public(two_sources, mode) ->
 async def test_hidden_rows_do_not_shrink_visible_results(store, mode) -> None:  # type: ignore[no-untyped-def]
     """FR-008: many hidden chunks closer to the query than the visible ones.
 
-    300 restricted rows exceed hnsw.ef_search (100), so this exercises the index's
-    post-filtering, not just a sequential scan.
+    Proves hidden rows are never returned and don't cost an outsider visible results.
+    At this size the planner uses a sequential scan, not the HNSW index, so this does
+    not exercise HNSW post-filtering or `hnsw.iterative_scan`; that needs a test that
+    forces the index path (#27).
     """
     hidden = [
         chunk(f"h{i}", f"hd{i}", f"vault ledger reconciliation entry {i}", ACL(groups={"payments"}))

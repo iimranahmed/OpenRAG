@@ -105,8 +105,8 @@ content (and the reverse for widening access).
 
 - **Access settings name nobody**: a source whose access settings are present but grant
   no one (not public, no users, no groups) is treated like a source with no settings:
-  the system refuses to start and names it (FR-004). To keep a source out of search,
-  remove it from the configuration instead.
+  the system refuses to start and names it (FR-004). (Removing a source from the
+  configuration does not remove content already indexed from it; that is #6.)
 - **Both public and named users/groups**: public wins (everyone can see it); the named
   lists are kept but have no extra effect. The configuration is accepted.
 - **Malformed access settings** (wrong type, e.g. a single string where a list is

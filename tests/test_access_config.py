@@ -95,8 +95,10 @@ def test_files_and_git_sources_need_access(stype: str) -> None:
 
 @pytest.mark.parametrize("stype", ["files", "git"])
 def test_access_that_grants_no_one_is_rejected(stype: str) -> None:
-    with pytest.raises(ValidationError, match=r"Source 'repo' .*grants no one"):
+    with pytest.raises(ValidationError, match=r"Source 'repo' .*grants no one") as exc:
         SourceConfig(type=stype, name="repo", access=AccessConfig(public=False))  # type: ignore[arg-type]
+    # Removing a source doesn't remove its indexed content (#6), so don't advise it.
+    assert "remove it" not in str(exc.value)
 
 
 def test_access_on_a_source_with_its_own_permissions_is_rejected() -> None:

@@ -136,8 +136,7 @@ class SourceConfig(BaseModel):
                 )
             if not self.access.grants_anyone():
                 raise ValueError(
-                    f"{label}: access grants no one. Set public: true or list users/groups; "
-                    "to keep a source out of search, remove it from the configuration."
+                    f"{label}: access grants no one. Set public: true or list users/groups."
                 )
         elif self.access is not None:
             raise ValueError(
