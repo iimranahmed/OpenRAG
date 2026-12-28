@@ -21,7 +21,6 @@ Requires the `postgres` extra: pip install "openrag[postgres]".
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -103,10 +102,9 @@ _COLUMNS = """id, document_id, position, parent_id, content, metadata, entities,
 
 
 # Postgres truncates identifiers to 63 bytes. The longest derived name is
-# "<table>_embedding_hnsw_idx" (20 extra characters), so 40 leaves room to spare; names
-# are restricted to plain lowercase identifiers so derived names never need quoting rules.
-_MAX_TABLE_NAME = 40
-_TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+# "<table>_embedding_hnsw_idx" (20 extra bytes), so a 40-byte limit keeps every derived
+# trigger/index name intact. All names are quoted, so any characters are fine.
+_MAX_TABLE_NAME_BYTES = 40
 
 
 class SchemaMismatchError(ValueError):
@@ -119,9 +117,11 @@ class PgVectorStore:
     Call ``open()`` before use and ``close()`` when done (the API does this on startup
     and shutdown).
 
-    ``text_search_config`` is the Postgres stemming language for keyword search (e.g.
-    ``english``, ``simple``). Pass ``None`` when keyword search isn't used: the table is
-    then not checked for full-text support and ``search_keyword`` is unavailable.
+    ``text_search_config`` is the Postgres stemming language used to build the full-text
+    column (e.g. ``english``, ``simple``); new tables always get it. ``keyword_search``
+    says whether keyword search is used: when False, an existing table is not checked
+    for full-text support and ``search_keyword`` is unavailable, but turning keyword
+    search on later with the same language needs no rebuild.
     """
 
     def __init__(
@@ -132,15 +132,17 @@ class PgVectorStore:
         min_pool_size: int = 1,
         max_pool_size: int = 10,
         ef_search: int = 100,
-        text_search_config: str | None = _DEFAULT_TEXT_SEARCH_CONFIG,
+        text_search_config: str = _DEFAULT_TEXT_SEARCH_CONFIG,
+        keyword_search: bool = True,
     ) -> None:
-        if len(table) > _MAX_TABLE_NAME or not _TABLE_NAME.fullmatch(table):
+        if not table or len(table.encode()) > _MAX_TABLE_NAME_BYTES:
             raise ValueError(
-                f"Invalid table name {table!r}: use lowercase letters, digits and underscores, "
-                f"starting with a letter or underscore, at most {_MAX_TABLE_NAME} characters."
+                f"Invalid table name {table!r}: it must be 1 to {_MAX_TABLE_NAME_BYTES} bytes "
+                "long, so the trigger and index names derived from it fit Postgres' limit."
             )
         self.dsn = dsn
         self.text_search_config = text_search_config
+        self.keyword_search = keyword_search
         self.embedder = embedder
         self.table = table
         self.ef_search = ef_search
@@ -204,7 +206,7 @@ class PgVectorStore:
             canonical_row = await (
                 await conn.execute(
                     "SELECT %s::regconfig::text",
-                    (self.text_search_config or _DEFAULT_TEXT_SEARCH_CONFIG,),
+                    (self.text_search_config,),
                 )
             ).fetchone()
             assert canonical_row is not None
@@ -263,7 +265,7 @@ class PgVectorStore:
                 f"configured embedder produces {dim}. {self._rebuild_hint()}"
             )
 
-        if self.text_search_config is not None:  # keyword search is in use
+        if self.keyword_search:
             if "tsv" not in columns:
                 raise SchemaMismatchError(
                     f"Table {t} was created before full-text search existed, so keyword "
@@ -386,10 +388,8 @@ class PgVectorStore:
     ) -> list[ScoredChunk]:
         """Full-text search. Any query word may match (OR), so natural-language questions
         work; chunks matching more words, or matching in their heading, rank higher."""
-        if self.text_search_config is None:
-            raise RuntimeError(
-                "Keyword search is disabled for this store (text_search_config=None)"
-            )
+        if not self.keyword_search:
+            raise RuntimeError("Keyword search is disabled for this store (keyword_search=False)")
         stmt = sql.SQL(
             """
             WITH q AS (

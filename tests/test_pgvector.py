@@ -178,12 +178,74 @@ async def test_reopen_with_equivalent_config_spelling(spelling: str) -> None:
             await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
-@pytest.mark.parametrize("name", ["x" * 41, "MyChunks", "1chunks", "chunks-v2", 'a"b', ""])
-def test_invalid_table_names_are_rejected(name: str) -> None:
+@pytest.mark.parametrize("name", ["x" * 41, "é" * 21, ""])
+def test_table_names_too_long_for_derived_names_are_rejected(name: str) -> None:
     from openrag.indexing.pgvector import PgVectorStore
 
     with pytest.raises(ValueError, match="Invalid table name"):
         PgVectorStore("postgresql://unused", HashEmbedder(dimensions=64), table=name)
+
+
+@pytest.mark.parametrize("prefix", ["Mixed_Case_", "with-dash-", "with space "])
+async def test_quoted_table_names_reopen_cleanly(prefix: str, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Names that need quoting work, and the checks on the next start find the
+    trigger and indexes (they must not report a false mismatch or missing index)."""
+    import logging
+
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = prefix + uuid.uuid4().hex[:8]
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
+    try:
+        for _ in range(2):
+            s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table)
+            await s.open()
+            await s.upsert([chunk("1", "d1", "quoted backoff", ACL(public=True))])
+            assert [
+                h.chunk.id for h in await s.search_keyword("backoff", Principal(user_id="x"), 5)
+            ] == ["1"]
+            await s.close()
+        assert not [r for r in caplog.records if table in r.getMessage()]
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def test_enabling_keyword_search_later_needs_no_rebuild() -> None:
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_later_{uuid.uuid4().hex[:8]}"
+    try:
+        s = PgVectorStore(
+            PG_URL,
+            HashEmbedder(dimensions=64),
+            table=table,
+            text_search_config="simple",
+            keyword_search=False,
+        )
+        await s.open()
+        await s.upsert([chunk("1", "d1", "the policies", ACL(public=True))])
+        await s.close()
+
+        s = PgVectorStore(
+            PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config="simple"
+        )
+        await s.open()
+        try:
+            # "simple" doesn't stem or drop stop words, so "the" matches.
+            hits = await s.search_keyword("the", Principal(user_id="x"), 5)
+            assert [h.chunk.id for h in hits] == ["1"]
+        finally:
+            await s.close()
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
 async def test_longest_allowed_table_name_reopens_cleanly(caplog) -> None:  # type: ignore[no-untyped-def]
@@ -368,7 +430,7 @@ async def test_table_from_before_fulltext_search_is_reported() -> None:
             await PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table).open()
 
         # Without keyword search the table still works for vector search.
-        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, text_search_config=None)
+        s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, keyword_search=False)
         await s.open()
         try:
             await s.upsert([chunk("b", "d2", "new row", ACL(public=True))])

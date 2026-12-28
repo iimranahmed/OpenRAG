@@ -82,7 +82,8 @@ def test_factory_skips_fulltext_checks_when_keyword_search_is_not_postgres() -> 
         )
     )
     [pg] = [w for w in index.writers if isinstance(w, PgVectorStore)]
-    assert pg.text_search_config is None
+    assert pg.keyword_search is False
+    assert pg.text_search_config == "simple"  # new tables still get the configured language
 
 
 def test_factory_rejects_bad_combinations() -> None:

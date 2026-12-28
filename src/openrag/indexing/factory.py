@@ -62,7 +62,8 @@ def build_index(config: OpenRAGConfig, embedder: Embedder | None = None) -> Inde
                 vs.url,
                 embedder,
                 table=vs.table,
-                text_search_config=ks.text_search_config if uses_fts else None,
+                text_search_config=ks.text_search_config,
+                keyword_search=uses_fts,
             )
             index.writers.append(pg_store)
             index.searchers.append(pg_store)
