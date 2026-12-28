@@ -276,10 +276,10 @@ open the interactive API page at **http://localhost:8000/docs**.
    `{"query": "retry policy"}` and click **Execute**. Results show each chunk's text,
    its `breadcrumb` (file › heading) and score.
 3. The **x-openrag-user** / **x-openrag-groups** fields set who is searching (dev-mode
-   headers, not authentication). They make no visible difference yet: local files and
-   git repositories are indexed as visible to every user (see
-   [#17](https://github.com/iimranahmed/OpenRAG/issues/17)), so everyone gets the same
-   results until a source with restricted access is synced.
+   headers, not authentication). `local-docs` is public in the example config, so
+   everyone sees it; give a source `access: {groups: [eng]}` (see
+   [Access control for sources](#access-control-for-sources)) and only callers with
+   `eng` in **x-openrag-groups** will find it.
 
 Running the API outside Docker with `make api`? It needs Postgres too, because the
 example `openrag.yaml` uses pgvector: start just the database with
@@ -410,6 +410,47 @@ sources:
     mode: text_to_sql
     schemas: [public, reporting]
 ```
+
+### Access control for sources
+
+Sources whose system has no permissions of its own (`files`, `git`) **must** say who may
+see them; OpenRAG refuses to start otherwise, naming each source that is missing it:
+
+```yaml
+sources:
+  - type: files
+    name: local-docs
+    options: { path: ./docs }
+    access: { public: true }            # everyone
+
+  - type: git
+    name: payments-service
+    options: { path: ~/code/payments-service }
+    access: { groups: [payments], users: [alice] }   # only these
+```
+
+- `public` must be `true` or `false`; `users` and `groups` are lists of names, matched
+  exactly against the caller's identity (dev mode: the `X-OpenRAG-User` and
+  `X-OpenRAG-Groups` headers).
+- Access that grants no one is an error; to keep a source out of search, remove it.
+- Sources with their own permissions (Jira, Confluence, databases) take access from
+  the source system; `access` is rejected for them.
+- After changing a source's `access`, restart and sync it: the whole source is
+  re-indexed once so unchanged files get the new rules too.
+
+Details: [the `access` contract](specs/001-connector-acl/contracts/source-access-config.md)
+and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
+
+#### Upgrading from a version without `access`
+
+1. Add `access:` to every `files` and `git` source in your `openrag.yaml` (use
+   `{public: true}` to keep today's behaviour for a source). Without it the new version
+   will not start.
+2. Sync every source right after upgrading
+   (`curl -X POST localhost:8000/v1/sources/<name>/sync`). Content indexed by the old
+   version keeps its old, public access until its source is synced again.
+3. The `cursor` shown by `GET /v1/sources` now ends in `|access=<fingerprint>`; treat it
+   as opaque.
 
 ---
 

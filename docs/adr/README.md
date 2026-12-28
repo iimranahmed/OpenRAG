@@ -31,6 +31,7 @@ Workflow step 3).
 | [0005](0005-check-only-startup-rebuild-by-resync.md) | Check-only startup; rebuild a mismatched table by re-syncing | Accepted |
 | [0006](0006-build-the-app-from-config-at-startup.md) | Build the API from config at startup (app factory) | Accepted |
 | [0007](0007-spec-driven-development-with-spec-kit.md) | Spec-driven development with Spec Kit and a GitHub Projects board | Accepted |
+| [0008](0008-per-source-access-settings.md) | Per-source access settings for sources without their own permissions | Accepted |
 
 ADRs 0001–0007 were written on 2026-12-28, after the fact, from the code, commit
 history and pull request reviews. Their dates are when each decision was made.

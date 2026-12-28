@@ -37,8 +37,10 @@ Connectors are responsible for mirroring source permissions into the `ACL`.
   `X-OpenRAG-User` / `X-OpenRAG-Groups` headers, which are not authentication
   ([#4](https://github.com/iimranahmed/OpenRAG/issues/4) adds real auth).
 - Filtering after the HNSW scan affects result counts (see ADR 0001).
-- A connector that sets the wrong ACL defeats this design: the `files` and `git`
-  connectors currently mark everything public ([#17](https://github.com/iimranahmed/OpenRAG/issues/17)).
+- A connector that sets the wrong ACL defeats this design. The `files` and `git`
+  connectors used to mark everything public ([#17](https://github.com/iimranahmed/OpenRAG/issues/17));
+  they now take access from required per-source settings, see
+  [ADR 0008](0008-per-source-access-settings.md).
 
 ## Alternatives considered
 

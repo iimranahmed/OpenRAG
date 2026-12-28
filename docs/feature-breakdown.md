@@ -20,7 +20,7 @@ choices are in [`docs/adr/`](adr/README.md).
 | Phase | Feature | Status | Issue | Priority | Size |
 |---|---|---|---|---|---|
 | 1 | [F1.1 Core model and connector SDK](#f11-core-model-and-connector-sdk) | ✅ | — | — | — |
-| 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | [#17](https://github.com/iimranahmed/OpenRAG/issues/17), [#20](https://github.com/iimranahmed/OpenRAG/issues/20), [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P0, P1, P1 | S, S, M |
+| 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | ~~[#17](https://github.com/iimranahmed/OpenRAG/issues/17)~~ ✅, [#20](https://github.com/iimranahmed/OpenRAG/issues/20), [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P1, P1 | S, M |
 | 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | [#5](https://github.com/iimranahmed/OpenRAG/issues/5), [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
 | 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), [#22](https://github.com/iimranahmed/OpenRAG/issues/22) | P2 | M, M, S |
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | 🧱 | [#3](https://github.com/iimranahmed/OpenRAG/issues/3) | P0 | L |
@@ -70,8 +70,8 @@ nothing should be exposed beyond a developer machine without it.
 
 ## Suggested order
 
-1. **#17 Connector ACLs** (P0, S) and **#20 binary files in Git** (P1, S): a live
-   permission gap and a sync-breaking bug; both small.
+1. ~~**#17 Connector ACLs**~~ (done, ADR 0008) and **#20 binary files in Git** (P1, S):
+   a sync-breaking bug; small.
 2. **#3 Answer generation** (P0, L): turns search into the product's core promise.
 3. **#5 Sync state + #6 deletions** (P1): makes indexes trustworthy over time.
 4. **#4 Authentication** (P0, L): required before any shared deployment.
@@ -97,7 +97,7 @@ nothing should be exposed beyond a developer machine without it.
 |---|---|---|
 | Local files: Markdown, text, reStructuredText (`include` globs) | ✅ | |
 | Git working tree: tracked files | 🟡 binary files break sync | #20 |
-| Configurable ACL per source, not public by default | ⬜ | #17 (P0) |
+| Configurable ACL per source, not public by default | ✅ | #17, ADR 0008 |
 | PDF, DOCX, other Office formats (`parsers/` is a stub) | ⬜ | #9 |
 | Code-aware parsing: symbols via Tree-sitter | ⬜ | _none yet_ |
 | Git history: commits, blame | ⬜ | → F2.4 |

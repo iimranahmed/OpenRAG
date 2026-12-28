@@ -122,11 +122,11 @@ touching files → outsider sees nothing; and the reverse (spec US3).
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T022 [P] Write docs/adr/0008-per-source-access-settings.md (Accepted on merge): per-source `access` for sources without their own permissions, required and fail-at-startup, cursor fingerprint; alternatives from research R1, R2, R5. Add it to the index in docs/adr/README.md and link it from the #17 consequence in docs/adr/0002-enforce-permissions-in-the-store-query.md (research R8)
-- [ ] T023 [P] Constitution 1.1.1 in .specify/memory/constitution.md: remove the Principle I "Known deviation" note for #17; bump version and Last Amended (PATCH, no rule change)
-- [ ] T024 [P] Update docs/feature-breakdown.md: F1.2 "Configurable ACL per source" ✅ (#17); summary row and suggested order adjusted
-- [ ] T025 [P] README.md: add "Access control for sources" (the `access` block, default, examples, link to the contract), update the "Try it" identity-header note (headers matter once a source is restricted), and add upgrade notes: add `access:` to every files/git source before upgrading, then sync every source (spec US3 scenario 3, FR-009)
-- [ ] T026 Run every step of specs/001-connector-acl/quickstart.md against a local stack and fix anything that doesn't match
+- [X] T022 [P] Write docs/adr/0008-per-source-access-settings.md (Accepted on merge): per-source `access` for sources without their own permissions, required and fail-at-startup, cursor fingerprint; alternatives from research R1, R2, R5. Add it to the index in docs/adr/README.md and link it from the #17 consequence in docs/adr/0002-enforce-permissions-in-the-store-query.md (research R8)
+- [X] T023 [P] Constitution 1.1.1 in .specify/memory/constitution.md: remove the Principle I "Known deviation" note for #17; bump version and Last Amended (PATCH, no rule change)
+- [X] T024 [P] Update docs/feature-breakdown.md: F1.2 "Configurable ACL per source" ✅ (#17); summary row and suggested order adjusted
+- [X] T025 [P] README.md: add "Access control for sources" (the `access` block, default, examples, link to the contract), update the "Try it" identity-header note (headers matter once a source is restricted), and add upgrade notes: add `access:` to every files/git source before upgrading, then sync every source (spec US3 scenario 3, FR-009)
+- [X] T026 Run every step of specs/001-connector-acl/quickstart.md against a local stack and fix anything that doesn't match
 - [ ] T027 Final gate: `make lint typecheck`, `make test`, and `make test-integration` three times in a row, all passing (Principle III); open the PR with `Closes #17` and move the board card to **In review**
 - [ ] T028 After merge: add `access: {public: true}` to `local-docs` in the owner's local, gitignored openrag.yaml, restart with `make up` and re-sync, so the running stack keeps working
 

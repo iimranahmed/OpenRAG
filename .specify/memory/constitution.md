@@ -10,11 +10,6 @@ A connector MUST mirror source permissions; it MUST NOT default to public for a 
 that has access control. Any change touching retrieval, ingestion or ACLs needs a test
 proving that hidden content stays hidden.
 
-**Known deviation:** the `files` and `git` connectors mark every document public, so an
-indexed private repository or folder is visible to all users. Tracked as P0 in
-[#17](https://github.com/iimranahmed/OpenRAG/issues/17); until it is fixed, index only
-content every OpenRAG user may see.
-
 ### II. Source-Aware, Pluggable Components
 Sources, parsers, chunkers, embedders, stores and models sit behind the protocols in
 `src/openrag/core/interfaces.py` and are chosen in `openrag.yaml`. Each source is handled
@@ -97,4 +92,4 @@ justification. Amendments are made by pull request that updates this file and it
 version (MAJOR: principle removed or redefined; MINOR: principle or section added;
 PATCH: wording), together with any templates or docs they affect.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
+**Version**: 1.1.1 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
