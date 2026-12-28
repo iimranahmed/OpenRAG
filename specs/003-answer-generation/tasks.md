@@ -139,11 +139,11 @@ missing key → 503 on `/v1/query` while search works (spec US4).
 
 ### Tests for User Story 5 (MANDATORY - write first) ⚠️
 
-- [ ] T025 [P] [US5] API test in tests/test_api.py: `stream: true` → 400 whose detail says streaming isn't supported yet and mentions #30, and the LLM is not called; `stream` omitted → 200 (`data-model.md` `QueryRequest.stream`; FR-013)
+- [X] T025 [P] [US5] API test in tests/test_api.py: `stream: true` → 400 whose detail says streaming isn't supported yet and mentions #30, and the LLM is not called; `stream` omitted → 200 (`data-model.md` `QueryRequest.stream`; FR-013)
 
 ### Implementation for User Story 5
 
-- [ ] T026 [US5] In src/openrag/api/app.py reject `data-model.md` `QueryRequest.stream` = `true` before retrieval with the 400 from contracts/query-api.md. T025 passes
+- [X] T026 [US5] In src/openrag/api/app.py reject `data-model.md` `QueryRequest.stream` = `true` before retrieval with the 400 from contracts/query-api.md. T025 passes
 
 **Checkpoint**: all five stories work independently.
 
