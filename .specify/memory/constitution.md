@@ -65,6 +65,10 @@ fallbacks.
 
 1. **Board first:** every piece of work is an issue on the OpenRAG GitHub Project
    (Backlog → Spec → Planned → In progress → In review → Done).
+   **Small changes** that don't change behaviour (documentation, typos, CI and
+   dependency upkeep) may skip steps 2–4: they still need a card on the board (the pull
+   request itself is enough) and step 5. If a small change turns out to change
+   behaviour, it goes back through steps 2–4.
 2. **Branch, then specify:** start from an up-to-date `main`. `/speckit-specify` first
    creates the feature branch `NNN-short-name` (Spec Kit git extension, `before_specify`
    hook), then writes `specs/NNN-feature/spec.md` on it — what and why, with acceptance

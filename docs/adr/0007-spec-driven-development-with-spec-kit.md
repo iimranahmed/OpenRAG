@@ -30,8 +30,10 @@ Code, and track all work on a GitHub Projects board:
 
 - Requirements and acceptance criteria are agreed before code, so reviews check the
   code against the spec rather than discovering the requirements.
-- More documents per feature, and some ceremony for small changes; trivial fixes and
-  documentation may skip the spec.
+- More documents per feature. To limit ceremony, the constitution (Development
+  Workflow, step 1) lets small changes that don't change behaviour (documentation,
+  typos, CI and dependency upkeep) skip spec, plan and tasks; they still go on the
+  board and through a reviewed pull request.
 - Spec Kit's own defaults sometimes conflict with project rules (tests "optional"),
   so the project keeps overrides in `.specify/templates/overrides/`, to be reviewed on
   each Spec Kit upgrade.

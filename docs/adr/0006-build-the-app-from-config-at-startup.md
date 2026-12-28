@@ -25,7 +25,12 @@ real environment variables, falling back to `./.env`, without writing to
 
 - Importing any OpenRAG module has no side effects; tests build apps with their own
   config.
-- A bad config fails at server startup with a clear error, not at import.
+- An invalid config (bad YAML or values that fail validation) fails at server
+  startup with a clear error, not at import.
+- A **missing** config file is not an error: `load_config()` falls back to built-in
+  defaults (in-memory stores, no sources). That keeps a first run simple, but a typo
+  in an explicitly set `OPENRAG_CONFIG` path goes unnoticed: the API starts empty.
+  Tracked in [#21](https://github.com/iimranahmed/OpenRAG/issues/21).
 - Every entry point must use the factory form; `uvicorn openrag.api.app:app` no longer
   works.
 

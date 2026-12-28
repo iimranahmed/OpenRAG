@@ -35,8 +35,10 @@ We will use Postgres full-text search on the chunk table itself:
 - OR-of-lexemes plus `ts_rank` ranks every row that shares a common word before
   `LIMIT`; on very large tables this can get slow
   ([#15](https://github.com/iimranahmed/OpenRAG/issues/15)).
-- `ts_rank` is not BM25: no document-length saturation or corpus-wide IDF. Adequate for
-  fusion with vector results; revisit if keyword quality falls short.
+- `ts_rank` is not BM25. It is called with normalization flag 1, which divides by
+  1 + log(document length), so there is simple length normalization but no BM25-style
+  term-frequency saturation and no corpus-wide IDF. Adequate for fusion with vector
+  results; revisit if keyword quality falls short.
 
 ## Alternatives considered
 

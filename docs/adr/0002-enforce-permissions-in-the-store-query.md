@@ -1,4 +1,4 @@
-# 0002. Enforce permissions inside the store query, before ranking
+# 0002. Enforce permissions inside the store query
 
 - **Status:** Accepted
 - **Date:** 2026-12-27
@@ -16,7 +16,9 @@ forget on a new code path.
 
 We will store each chunk's permissions with the chunk (`ACL`: public flag, users,
 groups) and enforce them **inside the store's query**, so invisible rows are never
-returned or ranked. In Postgres this is the `WHERE` clause shared by vector and keyword
+returned to the caller. (The database may still visit and order hidden rows
+internally, e.g. during an HNSW index scan, before the filter drops them; see
+ADR 0001.) In Postgres this is the `WHERE` clause shared by vector and keyword
 search:
 
 ```sql

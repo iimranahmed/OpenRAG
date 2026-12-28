@@ -25,7 +25,7 @@ Workflow step 3).
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-postgres-pgvector-reference-store.md) | Use PostgreSQL + pgvector as the reference store | Accepted |
-| [0002](0002-enforce-permissions-in-the-store-query.md) | Enforce permissions inside the store query, before ranking | Accepted |
+| [0002](0002-enforce-permissions-in-the-store-query.md) | Enforce permissions inside the store query | Accepted |
 | [0003](0003-hybrid-retrieval-with-reciprocal-rank-fusion.md) | Combine retrievers with Reciprocal Rank Fusion | Accepted |
 | [0004](0004-postgres-full-text-search-with-trigger.md) | Keyword search with Postgres full-text search, kept current by a trigger | Accepted |
 | [0005](0005-check-only-startup-rebuild-by-resync.md) | Check-only startup; rebuild a mismatched table by re-syncing | Accepted |
