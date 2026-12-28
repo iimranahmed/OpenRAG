@@ -925,3 +925,62 @@ async def test_git_repo_with_binary_files_syncs_and_text_is_searchable(store, tm
     assert result.documents == 1
     hits = await store.search("quokka ledger", Principal(user_id="anyone"), 5)
     assert hits and "quokka ledger" in hits[0].chunk.content
+
+
+def test_query_end_to_end_on_pgvector_respects_permissions(two_sources) -> None:  # type: ignore[no-untyped-def]
+    """Spec 003 FR-015: the whole /v1/query path on real pgvector, with a fake model."""
+    from conftest import RESTRICTED_TEXT, FakeLLM
+    from fastapi.testclient import TestClient
+    from psycopg import connect, sql
+
+    from openrag.api.app import create_app
+    from openrag.core.config import (
+        AccessConfig,
+        EmbeddingConfig,
+        OpenRAGConfig,
+        SourceConfig,
+        StoreConfig,
+    )
+    from openrag.core.models import SourceType
+
+    assert PG_URL
+    restricted, public = two_sources
+    table = f"test_query_{uuid.uuid4().hex[:8]}"
+    cfg = OpenRAGConfig(
+        embeddings=EmbeddingConfig(dimensions=64),
+        vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
+        keyword_store=StoreConfig(type="postgres"),
+        sources=[
+            SourceConfig(
+                type=SourceType.FILES,
+                name="ledger",
+                options={"path": str(restricted)},
+                access=AccessConfig(groups={"payments"}),
+            ),
+            SourceConfig(
+                type=SourceType.FILES,
+                name="lunch",
+                options={"path": str(public)},
+                access=AccessConfig(public=True),
+            ),
+        ],
+    )
+    llm = FakeLLM("See [1] and [2].")
+    question = {"question": "ledger reconciliation payments vault lunch menu"}
+    try:
+        with TestClient(create_app(cfg, llm=llm)) as c:
+            c.post("/v1/sources/ledger/sync")
+            c.post("/v1/sources/lunch/sync")
+            outsider = c.post("/v1/query", json=question, headers={"X-OpenRAG-User": "bob"}).json()
+            assert RESTRICTED_TEXT not in llm.calls[-1][1]
+            assert all(not x["document_id"].startswith("ledger:") for x in outsider["citations"])
+            member = c.post(
+                "/v1/query",
+                json=question,
+                headers={"X-OpenRAG-User": "carol", "X-OpenRAG-Groups": "payments"},
+            ).json()
+            assert RESTRICTED_TEXT in llm.calls[-1][1]
+            assert any(x["document_id"].startswith("ledger:") for x in member["citations"])
+    finally:
+        with connect(PG_URL, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))

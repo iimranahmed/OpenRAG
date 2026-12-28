@@ -83,3 +83,38 @@ async def test_passage_limits_are_respected(tmp_path: Path) -> None:
     await a2.answer("ledger reconciliation", ANYONE)
     passages = llm2.calls[0][1].count("<passage>")
     assert 1 <= passages < 12  # stopped before exceeding the character budget
+
+
+async def test_restricted_text_never_reaches_the_model(two_sources: tuple[Path, Path]) -> None:
+    from conftest import PUBLIC_TEXT, RESTRICTED_TEXT
+
+    restricted, public = two_sources
+    sources = [files("ledger", restricted, groups=["payments"]), files("lunch", public)]
+    question = "ledger reconciliation payments vault lunch menu"
+
+    outsider_llm = FakeLLM("Here [1] and [2] and [3].")  # tries to cite everything
+    a = await answerer_for(sources, outsider_llm)
+    answer = await a.answer(question, Principal(user_id="bob", groups={"eng"}))
+    system, prompt = outsider_llm.calls[0]
+    assert RESTRICTED_TEXT not in prompt and RESTRICTED_TEXT not in system
+    assert "ledger:" not in prompt and "ledger.md" not in prompt
+    assert PUBLIC_TEXT in prompt
+    assert all(not c.document_id.startswith("ledger:") for c in answer.citations)
+    assert RESTRICTED_TEXT not in answer.answer
+
+    member_llm = FakeLLM("Ledger [1].")
+    b = await answerer_for(sources, member_llm)
+    await b.answer(question, Principal(user_id="carol", groups={"payments"}))
+    assert RESTRICTED_TEXT in member_llm.calls[0][1]
+
+
+async def test_sources_filter_limits_the_prompt(two_sources: tuple[Path, Path]) -> None:
+    from conftest import PUBLIC_TEXT, RESTRICTED_TEXT
+
+    restricted, public = two_sources
+    sources = [files("ledger", restricted), files("lunch", public)]
+    llm = FakeLLM("Lunch [1].")
+    a = await answerer_for(sources, llm)
+    await a.answer("ledger reconciliation lunch menu", ANYONE, sources=["lunch"])
+    prompt = llm.calls[0][1]
+    assert PUBLIC_TEXT in prompt and RESTRICTED_TEXT not in prompt
