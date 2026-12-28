@@ -112,7 +112,7 @@ files are indexed and the unreadable one is reported (spec US3).
 - [X] T017 [P] Tick T028 in specs/001-connector-acl/tasks.md (done after PR #23 merged; promised to be ticked in the next PR that touches specs)
 - [X] T018 [P] Open an issue for the existing behaviour noted in spec Assumptions: a files source whose folder does not exist syncs 0 documents without an error; add it to the board (Backlog)
 - [X] T019 Run specs/002-skip-binary-files/quickstart.md against a local API, including SC-004 (this repository as a git source), and fix anything that doesn't match
-- [ ] T020 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times in a row; open the PR with `Closes #20` and move the board card to **In review**
+- [X] T020 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times in a row; open the PR with `Closes #20` and move the board card to **In review**
 
 ---
 
