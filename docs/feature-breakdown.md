@@ -1,10 +1,11 @@
 # Feature Breakdown
 
 How OpenRAG's roadmap breaks down into features and capabilities, what exists today,
-and what each feature depends on. Last reviewed **2026-12-28** against `main` (6aa8429).
+and what each feature depends on. Last reviewed **2026-12-28** against `main` (136a318).
 
 This is the map; the [project board](https://github.com/users/iimranahmed/projects/1)
-is the live status. Each feature here maps to one board issue. When a feature starts,
+is the live status. Each feature maps to one or more board issues, where they exist
+(features marked _none yet_ have none). When a feature starts,
 `/speckit-specify` turns its entry into `specs/NNN-feature/spec.md`, and `/speckit-tasks`
 breaks it into tasks; this document stays at the capability level. Project-wide design
 choices are in [`docs/adr/`](adr/README.md).
@@ -19,11 +20,11 @@ choices are in [`docs/adr/`](adr/README.md).
 | Phase | Feature | Status | Issue | Priority | Size |
 |---|---|---|---|---|---|
 | 1 | [F1.1 Core model and connector SDK](#f11-core-model-and-connector-sdk) | ✅ | — | — | — |
-| 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | [#17](https://github.com/iimranahmed/OpenRAG/issues/17), [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P0, P1 | S, M |
+| 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | [#17](https://github.com/iimranahmed/OpenRAG/issues/17), [#20](https://github.com/iimranahmed/OpenRAG/issues/20), [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P0, P1, P1 | S, S, M |
 | 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | [#5](https://github.com/iimranahmed/OpenRAG/issues/5), [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
-| 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15) | P2 | M, M |
+| 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), [#22](https://github.com/iimranahmed/OpenRAG/issues/22) | P2 | M, M, S |
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | 🧱 | [#3](https://github.com/iimranahmed/OpenRAG/issues/3) | P0 | L |
-| 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | ✅ | [#13](https://github.com/iimranahmed/OpenRAG/issues/13) | P2 | XS |
+| 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | [#13](https://github.com/iimranahmed/OpenRAG/issues/13), [#21](https://github.com/iimranahmed/OpenRAG/issues/21) | P2 | XS, XS |
 | 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🧱 | [#4](https://github.com/iimranahmed/OpenRAG/issues/4) | P0 | L |
 | 2 | [F2.2 Jira connector](#f22-jira-connector) | 🧱 | [#7](https://github.com/iimranahmed/OpenRAG/issues/7) | P1 | L |
 | 2 | [F2.3 Confluence connector](#f23-confluence-connector) | 🧱 | [#8](https://github.com/iimranahmed/OpenRAG/issues/8) | P1 | L |
@@ -46,6 +47,8 @@ choices are in [`docs/adr/`](adr/README.md).
 flowchart LR
   F17["#17 Connector ACLs"] --> F22["F2.2 Jira"]
   F17 --> F23["F2.3 Confluence"]
+  F21 --> F22
+  F21 --> F23
   F17 --> F24["F2.4 GitHub/GitLab"]
   F21["F2.1 Auth (#4)"] --> F26["F2.6 Web UI (#12)"]
   F21 --> F41["F4.1 Multi-tenancy"]
@@ -67,7 +70,8 @@ nothing should be exposed beyond a developer machine without it.
 
 ## Suggested order
 
-1. **#17 Connector ACLs** (P0, S): closes a live permission gap; small.
+1. **#17 Connector ACLs** (P0, S) and **#20 binary files in Git** (P1, S): a live
+   permission gap and a sync-breaking bug; both small.
 2. **#3 Answer generation** (P0, L): turns search into the product's core promise.
 3. **#5 Sync state + #6 deletions** (P1): makes indexes trustworthy over time.
 4. **#4 Authentication** (P0, L): required before any shared deployment.
@@ -92,7 +96,7 @@ nothing should be exposed beyond a developer machine without it.
 | Capability | Status | Issue |
 |---|---|---|
 | Local files: Markdown, text, reStructuredText (`include` globs) | ✅ | |
-| Git working tree: tracked files | ✅ | |
+| Git working tree: tracked files | 🟡 binary files break sync | #20 |
 | Configurable ACL per source, not public by default | ⬜ | #17 (P0) |
 | PDF, DOCX, other Office formats (`parsers/` is a stub) | ⬜ | #9 |
 | Code-aware parsing: symbols via Tree-sitter | ⬜ | _none yet_ |
@@ -123,6 +127,7 @@ nothing should be exposed beyond a developer machine without it.
 | In-memory stores for tests and local runs | ✅ | |
 | Reranking (cross-encoder or API) | 🧱 protocol only | #10 |
 | Keyword search performance on large tables | ⬜ | #15 |
+| Detect an embedding model change (only the size is checked) | ⬜ | #22 |
 
 ### F1.5 Answer generation with citations
 🧱 Stub: `POST /v1/query` returns 501; `generation/` is empty; `LLM` protocol, `Answer`
@@ -134,11 +139,19 @@ source URLs · "not found in sources" when retrieval is empty · streaming respo
 groundedness check (later, with F3.2).
 
 ### F1.6 API, CLI and deployment
-✅ Done. REST API (`/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`,
-`/v1/search`, `/v1/query` stub) with an interactive page at `/docs`; CLI (`version`,
-`serve`, `sources`, `search`); Docker Compose (Postgres + API; optional services behind
-profiles); CI on Python 3.11–3.13 with real pgvector. Open: #13 (CI actions off
-Node 20).
+🟡 Partial.
+
+| Capability | Status | Issue |
+|---|---|---|
+| API: `GET /v1/health`, `GET /v1/sources`, `POST /v1/sources/{name}/sync`, `POST /v1/search`; interactive page at `/docs` | ✅ | |
+| API: `POST /v1/query` | 🧱 returns 501 | → F1.5 (#3) |
+| API: `POST /v1/sources` (register a source), `DELETE /v1/sources/{id}` (remove a source and its data) | ⬜ listed in the README, not implemented | _none yet_ |
+| API: `GET /v1/documents/{id}` (document and its chunks) | ⬜ listed in the README, not implemented | _none yet_ |
+| API: `POST /v1/feedback` (answer feedback) | ⬜ listed in the README, not implemented | _none yet_ (with F1.5 / F3.2) |
+| CLI: `version`, `serve`, `sources`, `search` | ✅ | |
+| Docker Compose: Postgres + API; optional services behind profiles | ✅ | |
+| CI on Python 3.11–3.13 with real pgvector | ✅ | #13 (actions off Node 20) |
+| Error when an explicitly set config file is missing (now falls back to defaults) | ⬜ | #21 |
 
 ## Phase 2: Enterprise sources
 
@@ -150,12 +163,13 @@ source's user IDs (needed for ACL matching) · disable dev headers outside dev m
 
 ### F2.2 Jira connector
 🧱 Stub (`connectors/jira.py` raises `NotImplementedError`). Issue #7 (P1, L). Depends
-on #17. Breakdown: API auth (token / OAuth) · issues, comments and attachments as
+on #17 and #4 (mapping identity-provider users to Jira users). Breakdown: API auth (token / OAuth) · issues, comments and attachments as
 documents (chunked by thread) · project and issue-security permissions mapped to `ACL`
 · incremental sync by `updated` · deletions (#6).
 
 ### F2.3 Confluence connector
-🧱 Stub (`connectors/confluence.py`). Issue #8 (P1, L). Depends on #17. Breakdown:
+🧱 Stub (`connectors/confluence.py`). Issue #8 (P1, L). Depends on #17 and #4
+(mapping identity-provider users to Confluence users). Breakdown:
 API auth · pages and attachments, chunked by section with page-tree breadcrumbs · space
 and page restrictions mapped to `ACL` · incremental sync · deletions (#6).
 
@@ -192,7 +206,7 @@ extraction during ingestion · graph store · graph-aware retrieval as another
 `Searcher` · permissions on graph nodes.
 
 ### F3.4 Agentic query planner
-⬜ No issue yet. Depends on F1.5, F3.1, F3.2. Breakdown: query decomposition ·
+⬜ No issue yet. Depends on F1.5, F3.1, F3.2, F3.3. Breakdown: query decomposition ·
 choosing retrievers per sub-question (search, SQL, graph) · multi-hop reasoning with
 cited intermediate steps · cost and step limits.
 
