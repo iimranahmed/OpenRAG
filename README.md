@@ -267,6 +267,30 @@ make api
 
 ### Try it
 
+**In the browser:** start the stack with `make up` (Postgres and the API in Docker), then
+open the interactive API page at **http://localhost:8000/docs**.
+
+1. Expand **POST /v1/sources/{name}/sync**, click **Try it out**, enter `local-docs`
+   (a source name from `openrag.yaml`) and click **Execute**.
+2. Expand **POST /v1/search**, click **Try it out**, set the request body to
+   `{"query": "retry policy"}` and click **Execute**. Results show each chunk's text,
+   its `breadcrumb` (file › heading) and score.
+3. The **x-openrag-user** / **x-openrag-groups** fields set who is searching (dev-mode
+   headers, not authentication). They make no visible difference yet: local files and
+   git repositories are indexed as visible to every user (see
+   [#17](https://github.com/iimranahmed/OpenRAG/issues/17)), so everyone gets the same
+   results until a source with restricted access is synced.
+
+Running the API outside Docker with `make api`? It needs Postgres too, because the
+example `openrag.yaml` uses pgvector: start just the database with
+`docker compose -f deploy/docker-compose.yml up -d --wait postgres` first, or set both
+`vector_store` and `keyword_store` to `type: memory` (nothing is kept between restarts).
+
+This is the API's developer page, not an end-user search UI; that is planned in
+[#12](https://github.com/iimranahmed/OpenRAG/issues/12).
+
+**From the command line:**
+
 ```bash
 # Index a local folder in memory and run a hybrid search over it (no database needed)
 .venv/bin/openrag search "retry policy" --path ./docs
@@ -468,6 +492,9 @@ OpenRAG/
 │   ├── docker-compose.yml
 │   └── Dockerfile
 ├── docs/
+├── specs/                   # Spec Kit feature specs (spec.md, plan.md, tasks.md)
+├── .specify/                # Spec Kit templates, scripts and constitution
+├── .claude/skills/          # Spec Kit skills for Claude Code
 ├── .github/workflows/ci.yml
 ├── openrag.yaml.example
 ├── .env.example
@@ -509,6 +536,46 @@ The phases below are broken down into features, current status, issues and depen
 - [ ] Slack / Teams bot, IDE extension, MCP server
 - [ ] Python & TypeScript SDKs
 - [ ] Connector marketplace
+
+---
+
+## Development Workflow (spec-driven)
+
+OpenRAG is built with [Spec Kit](https://github.com/github/spec-kit) and tracked on the
+[OpenRAG project board](https://github.com/users/iimranahmed/projects/1). Project rules
+live in [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+
+| Board column | Step | In Claude Code |
+|---|---|---|
+| **Backlog** | An issue describes the need | — |
+| **Spec** | From an up-to-date `main`: create the feature branch, then write `specs/NNN-feature/spec.md` (what & why, acceptance criteria) on it | `/speckit-specify` (creates the branch first), `/speckit-clarify` |
+| **Planned** | Technical plan and task list (tests mandatory), checked against the constitution | `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze` |
+| **In progress** | Implement on the same branch, test-first | `/speckit-implement` |
+| **In review** | Pull request with `Closes #N`; CI and code review clean | — |
+| **Done** | Merged (moved automatically) | — |
+
+Setup for contributors: install [uv](https://docs.astral.sh/uv/), then
+`uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@v1.5.1`.
+The Spec Kit skills, including the git extension that creates the feature branch, are
+already in `.claude/skills/` and `.specify/extensions/`.
+
+**Resuming or switching features.** Spec Kit remembers the active feature in
+`.specify/feature.json`, which is local (gitignored) and does *not* follow `git switch`.
+After cloning, or when moving between feature branches, point it at the right spec
+before running `/speckit-plan`, `/speckit-tasks` or `/speckit-implement`:
+
+```bash
+git switch 003-git-connector-acl
+echo '{"feature_directory": "specs/003-git-connector-acl"}' > .specify/feature.json
+```
+
+Otherwise the commands fail with `Feature directory not found` (fresh clone) or quietly
+use the previous feature's directory (after switching).
+
+Don't `export SPECIFY_FEATURE_DIRECTORY`: it overrides `feature.json` for as long as the
+shell lives (and rewrites it to match), so later commands, including a new
+`/speckit-specify`, would keep using the old feature. If it is set, run
+`unset SPECIFY_FEATURE_DIRECTORY` before switching or starting a feature.
 
 ---
 
