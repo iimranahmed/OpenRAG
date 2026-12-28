@@ -1,0 +1,5 @@
+# Shell scripts must keep LF endings or bash fails ("env: bash\r") on checkouts with
+# core.autocrlf=true. Spec Kit files are also pinned so their manifest hashes stay valid.
+*.sh text eol=lf
+.specify/** text eol=lf
+.claude/skills/** text eol=lf
