@@ -65,6 +65,10 @@ fallbacks.
 
 1. **Board first:** every piece of work is an issue on the OpenRAG GitHub Project
    (Backlog → Spec → Planned → In progress → In review → Done).
+   **Small changes** that don't change behaviour (documentation, typos, CI and
+   dependency upkeep) may skip steps 2–4: they still need a card on the board (the pull
+   request itself is enough) and step 5. If a small change turns out to change
+   behaviour, it goes back through steps 2–4.
 2. **Branch, then specify:** start from an up-to-date `main`. `/speckit-specify` first
    creates the feature branch `NNN-short-name` (Spec Kit git extension, `before_specify`
    hook), then writes `specs/NNN-feature/spec.md` on it — what and why, with acceptance
@@ -75,7 +79,10 @@ fallbacks.
    written on `main`. Link the spec in the issue's **Spec** field; card moves to **Spec**.
 3. **Plan:** `/speckit-plan` and `/speckit-tasks` produce `plan.md` and `tasks.md` (with
    test tasks, Principle III), checked against this constitution (`/speckit-analyze`
-   recommended). Card moves to **Planned**.
+   recommended). A decision in `research.md` that is project-wide (a store, protocol,
+   schema, security model, cross-cutting library or process) MUST also be recorded as an
+   ADR in `docs/adr/`, in the same pull request; superseding an existing ADR needs a new
+   ADR. Card moves to **Planned**.
 4. **Implement:** on the same branch, `/speckit-implement`, test-first. Card moves to
    **In progress**.
 5. **Review:** open a PR that says `Closes #N`; CI and a code review must be clean before
@@ -90,4 +97,4 @@ justification. Amendments are made by pull request that updates this file and it
 version (MAJOR: principle removed or redefined; MINOR: principle or section added;
 PATCH: wording), together with any templates or docs they affect.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
+**Version**: 1.1.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
