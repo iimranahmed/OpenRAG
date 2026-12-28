@@ -150,6 +150,11 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         body: QueryRequest, request: Request, who: Annotated[Principal, Depends(principal)]
     ) -> Answer:
         answerer: Answerer = request.app.state.answerer
+        if body.stream:  # spec 003 FR-013; data-model.md QueryRequest.stream
+            raise HTTPException(
+                400,
+                "Streaming is not supported yet (see issue #30); retry without 'stream'",
+            )
         if body.sources:
             known = {s.name for s in cfg(request).sources}
             unknown = [s for s in body.sources if s not in known]

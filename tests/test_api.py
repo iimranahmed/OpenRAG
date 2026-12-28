@@ -263,3 +263,17 @@ def test_app_without_credentials_still_serves_search_and_sync(
         r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
     assert r.status_code == 503
     assert "ANTHROPIC_API_KEY" in r.json()["detail"]
+
+
+def test_streaming_is_rejected_for_now(docs_dir: Path) -> None:
+    from conftest import FakeLLM
+
+    llm = FakeLLM("Exponential backoff [1].")
+    with query_app(docs_dir, llm) as c:
+        c.post("/v1/sources/docs/sync")
+        q = "What is the retry policy for gateway timeouts?"
+        r = c.post("/v1/query", json={"question": q, "stream": True})
+        assert r.status_code == 400
+        assert "not supported yet" in r.json()["detail"] and "#30" in r.json()["detail"]
+        assert llm.calls == []
+        assert c.post("/v1/query", json={"question": q}).status_code == 200
