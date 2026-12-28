@@ -96,6 +96,9 @@ skipped with its reason.
   can't be decoded are replaced. Only files that look binary are skipped.
 - **A text file containing a stray NUL character**: treated as binary and skipped
   (reported), because content with NUL characters cannot be stored.
+- **UTF-16 / UTF-32 text**: contains NUL bytes, so it is skipped and reported as
+  binary (today it fails the sync). A known limitation; encoding detection could be
+  added later.
 - **Empty files**: indexed as today (they are not binary).
 - **Binary file with a text-like name** (e.g. a compiled file named `notes.txt`): judged
   by its content, not its name, so it is skipped.
@@ -107,7 +110,9 @@ skipped with its reason.
 - **Incremental sync**: a skipped file is reported each time it is considered (new or
   changed since the last sync), not on every sync.
 - **Access rules (spec 001)** are unaffected: skipped files are never indexed, so they
-  never carry an ACL.
+  never carry an ACL. The sync result does list skipped **paths**, also for restricted
+  sources; sync is an operator action, to be limited to operators with real
+  authentication (#4).
 
 ## Requirements *(mandatory)*
 
@@ -129,8 +134,9 @@ skipped with its reason.
   most 50 paths.
 - **FR-007**: Each skipped file MUST be recorded in the system log with the source
   name, the file path and the reason.
-- **FR-008**: Text files that are not valid UTF-8 MUST continue to be indexed as today
-  (undecodable characters replaced).
+- **FR-008**: Text files in single-byte encodings that are not valid UTF-8 (e.g.
+  Latin-1, Windows-1252) MUST continue to be indexed as today (undecodable characters
+  replaced).
 - **FR-009**: Automated tests MUST demonstrate, against the real database used in
   production, that a source containing binary files syncs successfully and its text
   files are searchable.
