@@ -107,11 +107,11 @@ files are indexed and the unreadable one is reported (spec US3).
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T015 [P] Write docs/adr/0009-connectors-skip-and-report.md (Accepted on merge): connectors skip items they can't index, report them through `Connector.skipped()` and the sync result, and never fail a sync for one item; alternatives from research R1–R2. Add it to the index in docs/adr/README.md (research R5)
-- [ ] T016 [P] README.md: describe `skipped_count` / `skipped` in the sync result and the binary/unreadable rule (link contracts/sync-result.md); docs/feature-breakdown.md: Git row ✅ (#20), summary row and suggested order updated
-- [ ] T017 [P] Tick T028 in specs/001-connector-acl/tasks.md (done after PR #23 merged; promised to be ticked in the next PR that touches specs)
-- [ ] T018 [P] Open an issue for the existing behaviour noted in spec Assumptions: a files source whose folder does not exist syncs 0 documents without an error; add it to the board (Backlog)
-- [ ] T019 Run specs/002-skip-binary-files/quickstart.md against a local API, including SC-004 (this repository as a git source), and fix anything that doesn't match
+- [X] T015 [P] Write docs/adr/0009-connectors-skip-and-report.md (Accepted on merge): connectors skip items they can't index, report them through `Connector.skipped()` and the sync result, and never fail a sync for one item; alternatives from research R1–R2. Add it to the index in docs/adr/README.md (research R5)
+- [X] T016 [P] README.md: describe `skipped_count` / `skipped` in the sync result and the binary/unreadable rule (link contracts/sync-result.md); docs/feature-breakdown.md: Git row ✅ (#20), summary row and suggested order updated
+- [X] T017 [P] Tick T028 in specs/001-connector-acl/tasks.md (done after PR #23 merged; promised to be ticked in the next PR that touches specs)
+- [X] T018 [P] Open an issue for the existing behaviour noted in spec Assumptions: a files source whose folder does not exist syncs 0 documents without an error; add it to the board (Backlog)
+- [X] T019 Run specs/002-skip-binary-files/quickstart.md against a local API, including SC-004 (this repository as a git source), and fix anything that doesn't match
 - [ ] T020 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times in a row; open the PR with `Closes #20` and move the board card to **In review**
 
 ---

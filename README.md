@@ -466,6 +466,31 @@ and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
 
 Details: [the error contract](specs/004-fail-loud-config/contracts/errors.md).
 
+
+### Skipped files
+
+Files and git sources index text files. A file is **skipped** instead of failing the
+sync when:
+
+- its content is **binary** (contains a NUL byte: images, archives, compiled files, and
+  also UTF-16 text and PDF/Office files until parsers exist,
+  [#9](https://github.com/iimranahmed/OpenRAG/issues/9)), judged by content, not name;
+- it is **unreadable** (no permission, deleted mid-sync); it's retried on the next sync.
+
+Every skip is reported. The sync result has `skipped_count` and a `skipped` list
+(first 50, each with `path` and `reason`), and the API log has one line per file:
+
+```json
+{"source": "my-repo", "documents": 41, "chunks": 212, "cursor": "…",
+ "skipped_count": 1, "skipped": [{"path": "docs/diagram.png", "reason": "binary"}]}
+```
+
+The list shows file paths, including from restricted sources, so treat sync as an
+operator action (it will be limited to operators once real authentication lands,
+[#4](https://github.com/iimranahmed/OpenRAG/issues/4)). Details:
+[the sync result contract](specs/002-skip-binary-files/contracts/sync-result.md) and
+[ADR 0009](docs/adr/0009-connectors-skip-and-report.md).
+
 #### Upgrading from a version without `access`
 
 1. Add `access:` to every `files` and `git` source in your `openrag.yaml` (use
