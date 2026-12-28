@@ -587,3 +587,43 @@ async def test_hidden_rows_do_not_shrink_visible_results(store, mode) -> None:  
         "vault ledger reconciliation", Principal(user_id="bob"), 5
     )
     assert sorted(h.chunk.id for h in hits) == [f"v{i}" for i in range(5)]
+
+
+async def test_access_change_rewrites_acl_of_unchanged_rows(store, two_sources) -> None:  # type: ignore[no-untyped-def]
+    """US3 on Postgres: every row of the source gets the new ACL on the next sync."""
+    from psycopg import AsyncConnection, sql
+
+    from openrag.chunking import TextChunker
+    from openrag.connectors import build_connector
+    from openrag.core.config import AccessConfig, SourceConfig
+    from openrag.core.models import SourceType
+    from openrag.worker.pipeline import ingest
+
+    restricted, _ = two_sources
+
+    def conn(**access):  # type: ignore[no-untyped-def]
+        return build_connector(
+            SourceConfig(
+                type=SourceType.FILES,
+                name="ledger",
+                options={"path": str(restricted)},
+                access=AccessConfig(**access),
+            )
+        )
+
+    first = await ingest(conn(public=True), TextChunker(), [store])
+    second = await ingest(conn(groups=["payments"]), TextChunker(), [store], since=first.cursor)
+    assert second.documents == first.documents == 1
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL) as c:
+        rows = await (
+            await c.execute(
+                sql.SQL("SELECT acl_public, acl_groups FROM {} WHERE id LIKE 'ledger:%%'").format(
+                    sql.Identifier(store.table)
+                )
+            )
+        ).fetchall()
+    assert rows and all(r == (False, ["payments"]) for r in rows)
+    hits = await store.search("ledger reconciliation", Principal(user_id="bob"), 10)
+    assert hits == []

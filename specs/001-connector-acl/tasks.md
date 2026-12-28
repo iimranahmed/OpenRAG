@@ -108,13 +108,13 @@ touching files → outsider sees nothing; and the reverse (spec US3).
 
 ### Tests for User Story 3 (MANDATORY - write first) ⚠️
 
-- [ ] T018 [P] [US3] Unit tests in tests/test_connectors.py for the cursor (`data-model.md` Sync cursor): cursor ends with `|access=<fingerprint>`; same access + cursor → only newer files; changed access → every file re-emitted with the new ACL; older-format cursor (plain mtime) → every file re-emitted; no cursor → every file
-- [ ] T019 [P] [US3] API test in tests/test_api.py: sync a public source, rebuild the app with the same source now `access: {groups: [payments]}` and the previous cursor carried over (simulating persisted cursors, #5), sync without editing files → outsider gets `[]`, member gets results; and the reverse direction (spec US3 scenarios 1–2)
-- [ ] T020 [P] [US3] Integration test in tests/test_pgvector.py: same as T019 against real pgvector, checking that `acl_public` / `acl_groups` of every row of the source change after the second sync
+- [X] T018 [P] [US3] Unit tests in tests/test_connectors.py for the cursor (`data-model.md` Sync cursor): cursor ends with `|access=<fingerprint>`; same access + cursor → only newer files; changed access → every file re-emitted with the new ACL; older-format cursor (plain mtime) → every file re-emitted; no cursor → every file
+- [X] T019 [P] [US3] API test in tests/test_api.py: sync a public source, rebuild the app with the same source now `access: {groups: [payments]}` and the previous cursor carried over (simulating persisted cursors, #5), sync without editing files → outsider gets `[]`, member gets results; and the reverse direction (spec US3 scenarios 1–2)
+- [X] T020 [P] [US3] Integration test in tests/test_pgvector.py: same as T019 against real pgvector, checking that `acl_public` / `acl_groups` of every row of the source change after the second sync
 
 ### Implementation for User Story 3
 
-- [ ] T021 [US3] In src/openrag/connectors/files.py emit cursors as `<mtime>|access=<fingerprint>` and, in `fetch(since=...)`, parse the cursor; if the fingerprint is missing or differs from `AccessConfig.fingerprint()`, ignore the mtime and emit every file (research R5, `data-model.md` Sync cursor). T018–T020 pass; run `make lint typecheck test` and `make test-integration`
+- [X] T021 [US3] In src/openrag/connectors/files.py emit cursors as `<mtime>|access=<fingerprint>` and, in `fetch(since=...)`, parse the cursor; if the fingerprint is missing or differs from `AccessConfig.fingerprint()`, ignore the mtime and emit every file (research R5, `data-model.md` Sync cursor). T018–T020 pass; run `make lint typecheck test` and `make test-integration`
 
 **Checkpoint**: all three stories work independently.
 

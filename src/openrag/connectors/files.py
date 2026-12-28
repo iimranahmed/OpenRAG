@@ -12,6 +12,7 @@ from openrag.core.config import SourceConfig
 from openrag.core.models import Document, SourceType
 
 DEFAULT_INCLUDE = ["**/*.md", "**/*.txt", "**/*.rst"]
+_ACCESS_TAG = "|access="
 
 
 @register(SourceType.FILES)
@@ -36,8 +37,23 @@ class FilesConnector:
             seen.update(p for p in self.root.glob(pattern) if p.is_file())
         return sorted(seen)
 
+    def _since_timestamp(self, since: str | None) -> float:
+        """Timestamp to sync from, or 0.0 (everything) if access changed since `since`.
+
+        Cursors look like ``<mtime>|access=<fingerprint>``. A different fingerprint, or a
+        cursor from before access settings existed (no fingerprint), means documents
+        already indexed may carry other access rules, so every file is emitted again
+        (spec 001 FR-007; data-model.md Sync cursor).
+        """
+        if not since:
+            return 0.0
+        mtime, tag, fingerprint = since.partition(_ACCESS_TAG)
+        if not tag or fingerprint != self.access.fingerprint():
+            return 0.0
+        return float(mtime)
+
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
-        since_ts = float(since) if since else 0.0
+        since_ts = self._since_timestamp(since)
         latest = since_ts
         for path in self._paths():
             mtime = path.stat().st_mtime
@@ -57,7 +73,7 @@ class FilesConnector:
                 acl=self.acl.model_copy(deep=True),
                 updated_at=datetime.fromtimestamp(mtime, UTC),
             )
-        self._cursor = str(latest)
+        self._cursor = f"{latest}{_ACCESS_TAG}{self.access.fingerprint()}"
 
     def cursor(self) -> str | None:
         return self._cursor

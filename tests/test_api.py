@@ -74,3 +74,40 @@ def test_app_refuses_to_start_with_an_unprotected_source(
     monkeypatch.setenv("OPENRAG_CONFIG", str(cfg_file))
     with pytest.raises(ValidationError, match="secret-repo"):
         create_app()
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "bob_sees_it"),
+    [
+        ({"public": True}, {"groups": {"payments"}}, False),
+        ({"groups": {"payments"}}, {"public": True}, True),
+    ],
+)
+def test_access_change_applies_to_unchanged_files(
+    two_sources: tuple[Path, Path],
+    before: dict[str, object],
+    after: dict[str, object],
+    bob_sees_it: bool,
+) -> None:
+    """US3: restart with new access, carry the old cursor over (as #5 will), sync, no file edits."""
+    restricted, _ = two_sources
+
+    def app_with(access: dict[str, object]) -> TestClient:
+        src = SourceConfig(
+            type=SourceType.FILES,
+            name="ledger",
+            options={"path": str(restricted)},
+            access=AccessConfig(**access),  # type: ignore[arg-type]
+        )
+        return TestClient(create_app(OpenRAGConfig(sources=[src])))
+
+    query = {"query": "ledger reconciliation"}
+    member = {"X-OpenRAG-User": "carol", "X-OpenRAG-Groups": "payments"}
+    bob = {"X-OpenRAG-User": "bob"}
+    with app_with(before) as first:
+        cursor = first.post("/v1/sources/ledger/sync").json()["cursor"]
+    with app_with(after) as second:  # in-memory stores start empty: re-ingest is required anyway
+        second.app.state.cursors["ledger"] = cursor  # type: ignore[attr-defined]
+        assert second.post("/v1/sources/ledger/sync").json()["documents"] == 1
+        assert second.post("/v1/search", json=query, headers=member).json()
+        assert bool(second.post("/v1/search", json=query, headers=bob).json()) is bob_sees_it
