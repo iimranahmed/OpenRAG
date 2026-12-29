@@ -324,7 +324,8 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
   (e.g. it was created before full-text search, or with another embedding model, size or
   stemming language), drop it and sync again. Tables created before OpenRAG recorded the
   embedding model start with a warning instead; rebuild them the same way to enable the
-  model check. Syncing is safe to repeat:
+  model check. OpenRAG keeps that record as a comment on the table's `embedding` column:
+  don't change it. Syncing is safe to repeat:
   `docker compose -f deploy/docker-compose.yml exec postgres psql -U openrag -c 'DROP TABLE openrag_chunks'`
 - Backends that aren't wired in yet (OpenSearch, Redis, MinIO) are behind
   `--profile full`; Neo4j is behind `--profile graph`.
