@@ -94,7 +94,7 @@ path, cursor and indexed content unchanged (spec US3).
 
 - [X] T013 [P] README.md: configuration notes (source names must be unique; an `OPENRAG_CONFIG` path must exist; without it the default `openrag.yaml` is optional) and the sync error (409 with what to fix); docs/connectors/writing-a-connector.md: raise `SourceUnavailable` for whole-source problems before yielding (research R4)
 - [X] T014 Run specs/004-fail-loud-config/quickstart.md checks 1–4 on a local API/CLI and fix anything that doesn't match. **Run 2026-12-29:** all passed (duplicates refused by CLI and API startup; explicit typo refused, no config → empty list; sync 409 for a missing folder and a non-repo, 200 with 0 documents for an empty folder; CLI search exit 1). Fixed: the CLI message now says "Folder <path> …" instead of naming the throwaway source
-- [ ] T015 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times in a row; open the PR with `Closes #25`, `Closes #21`, `Closes #28`; request reviews from `abhinickz` and `tushar-karanje`; move the three board cards to **In review**
+- [X] T015 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times in a row; open the PR with `Closes #25`, `Closes #21`, `Closes #28`; request reviews from `abhinickz` and `tushar-karanje`; move the three board cards to **In review**
 
 ---
 
