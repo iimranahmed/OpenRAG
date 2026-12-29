@@ -162,3 +162,14 @@ def test_duplicate_names_fail_config_loading_and_app_startup(
     monkeypatch.setenv("OPENRAG_CONFIG", str(cfg_file))
     with pytest.raises(ValidationError, match="docs"):
         create_app()
+
+
+def test_empty_openrag_config_means_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #33: OPENRAG_CONFIG= (empty) is a copy-paste accident, not a path to '.'."""
+    monkeypatch.chdir(tmp_path)  # no openrag.yaml here
+    monkeypatch.setenv("OPENRAG_CONFIG", "")
+    assert load_config().sources == []
+    (tmp_path / "openrag.yaml").write_text(
+        "sources:\n  - {type: files, name: d, options: {path: /tmp}, access: {public: true}}\n"
+    )
+    assert [s.name for s in load_config().sources] == ["d"]  # the default file is used
