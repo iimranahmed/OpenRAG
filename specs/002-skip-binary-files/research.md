@@ -62,6 +62,14 @@ No `NEEDS CLARIFICATION` items remained. Facts checked against `main` (80c3638).
   file never advances the cursor, whether `stat()` or the read failed, so it is retried
   next sync. (A file without read permission can still be `stat()`-ed, and fixing its
   permissions doesn't change its mtime; found by `/speckit-analyze`, finding U1.)
+- **Revised after review of #29**: not advancing the cursor wasn't enough. Any newer
+  readable file still moved the cursor past an older unreadable one, so it was never
+  retried. Unreadable paths (files, and folders that can't be listed or entered, written
+  with a trailing `/`) are now remembered in the cursor
+  (`<mtime>|access=<fp>|retry=<base64 JSON list>`, at most 1,000) and checked again on
+  every sync whatever their mtime, until they can be read. Listing errors are handled
+  per path; a name that isn't valid UTF-8 is reported as `unreadable`. Files are read in
+  1 MB chunks so a large binary is dropped at its first NUL byte.
 - **Rationale**: avoids re-reporting the same images on every sync while still retrying
   files that may become readable. The access fingerprint (spec 001) is unchanged.
 

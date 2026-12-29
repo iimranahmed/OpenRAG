@@ -407,14 +407,14 @@ async def test_file_vanishing_mid_sync_is_skipped(
     (tmp_path / "a.md").write_text("stays")
     (tmp_path / "b.md").write_text("vanishes")
     conn = files_conn(tmp_path, public=True)
-    real_read = Path.read_bytes
+    real_open = Path.open
 
-    def flaky_read(self: Path) -> bytes:
+    def flaky_open(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
         if self.name == "b.md":
             raise FileNotFoundError(2, "No such file or directory", str(self))
-        return real_read(self)
+        return real_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", flaky_read)
+    monkeypatch.setattr(Path, "open", flaky_open)
     assert [d.title async for d in conn.fetch()] == ["a.md"]
     assert [(s.path, s.reason) for s in conn.skipped()] == [("b.md", "unreadable")]
 
@@ -434,3 +434,110 @@ async def test_file_deleted_after_listing_is_skipped(
 async def test_git_source_whose_repository_is_missing_still_fails(tmp_path: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         _ = [d async for d in git_conn(tmp_path / "no-such-repo").fetch()]
+
+
+# --- Review of #29: retries and locked folders
+
+
+def _set_mtime(path: Path, t: float) -> None:
+    import os
+
+    os.utime(path, (t, t))
+
+
+@needs_non_root
+async def test_older_unreadable_file_is_retried_after_newer_files(tmp_path: Path) -> None:
+    """Tushar's case: old.md (older, unreadable) must not be skipped forever by new.md."""
+    import os
+
+    old, new = tmp_path / "old.md", tmp_path / "new.md"
+    old.write_text("old content")
+    new.write_text("new content")
+    _set_mtime(old, 1000)
+    _set_mtime(new, 2000)
+    os.chmod(old, 0)
+    try:
+        first = files_conn(tmp_path, public=True)
+        assert [d.title async for d in first.fetch()] == ["new.md"]
+        assert [s.path for s in first.skipped()] == ["old.md"]
+
+        still_locked = files_conn(tmp_path, public=True)
+        assert [d.title async for d in still_locked.fetch(since=first.cursor())] == []
+        assert [s.path for s in still_locked.skipped()] == ["old.md"]  # still reported
+
+        os.chmod(old, 0o644)  # fixed; mtime unchanged
+        fixed = files_conn(tmp_path, public=True)
+        assert [d.title async for d in fixed.fetch(since=still_locked.cursor())] == ["old.md"]
+        assert fixed.skipped() == []
+        after = files_conn(tmp_path, public=True)
+        assert [d async for d in after.fetch(since=fixed.cursor())] == []  # converged
+    finally:
+        os.chmod(old, 0o644)
+
+
+@needs_non_root
+@pytest.mark.parametrize("mode", [0o444, 0o000])
+@pytest.mark.parametrize("kind", ["files", "git"])
+async def test_locked_subfolder_is_reported_not_fatal(tmp_path: Path, mode: int, kind: str) -> None:
+    """444: listable but not enterable; 000: not even listable. Neither fails the sync."""
+    import os
+
+    repo = tmp_path / "r"
+    (repo / "locked").mkdir(parents=True)
+    (repo / "ok.md").write_text("fine")
+    (repo / "locked" / "inside.md").write_text("hidden")
+    if kind == "git":
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    os.chmod(repo / "locked", mode)
+    try:
+        conn = git_conn(repo) if kind == "git" else files_conn(repo, public=True)
+        docs = [d.title async for d in conn.fetch()]
+        assert docs == ["ok.md"]
+        skipped = [(s.path, s.reason) for s in conn.skipped()]
+        assert any(p.startswith("locked") and r == "unreadable" for p, r in skipped), skipped
+
+        os.chmod(repo / "locked", 0o755)  # fixed: picked up on the next incremental sync
+        again = git_conn(repo) if kind == "git" else files_conn(repo, public=True)
+        assert [d.title async for d in again.fetch(since=conn.cursor())] == ["locked/inside.md"]
+    finally:
+        os.chmod(repo / "locked", 0o755)
+
+
+async def test_git_filename_that_is_not_utf8_does_not_fail_the_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openrag.connectors import git as git_module
+
+    repo = _git_repo(tmp_path / "r", {"ok.md": b"fine"})
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if "ls-files" not in cmd:
+            return real_run(cmd, *args, **kwargs)
+        text = kwargs.pop("text", False)
+        result = real_run(cmd, *args, **kwargs)
+        result.stdout += b"caf\xe9.md\x00"  # a tracked name that isn't valid UTF-8
+        if text:
+            result.stdout = result.stdout.decode()  # what text=True does: raises
+        return result
+
+    monkeypatch.setattr(git_module.subprocess, "run", fake_run)
+    conn = git_conn(repo)
+    assert [d.title async for d in conn.fetch()] == ["ok.md"]
+
+
+async def test_nul_far_into_a_large_file_is_still_detected(tmp_path: Path) -> None:
+    big = tmp_path / "big.txt"
+    big.write_bytes(b"a" * (2_500_000) + b"\x00" + b"b" * 10)
+    (tmp_path / "ok.md").write_text("fine")
+    conn = build_connector(
+        SourceConfig(
+            type=SourceType.FILES,
+            name="docs",
+            options={"path": str(tmp_path), "include": ["**/*"]},
+            access=AccessConfig(public=True),
+        )
+    )
+    assert [d.title async for d in conn.fetch()] == ["ok.md"]
+    assert [(s.path, s.reason) for s in conn.skipped()] == [("big.txt", "binary")]
