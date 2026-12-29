@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,18 @@ class OpenRAGConfig(BaseModel):
     graph_store: StoreConfig = StoreConfig(type="neo4j", enabled=False)
     retrieval: RetrievalConfig = RetrievalConfig()
     sources: list[SourceConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_source_names(self) -> OpenRAGConfig:
+        """Names key sync cursors, the sync endpoint and chunk ids (spec 004, #25)."""
+        counts = Counter(s.name for s in self.sources)
+        duplicates = [name for name, n in counts.items() if n > 1]
+        if duplicates:
+            raise ValueError(
+                f"Duplicate source names: {', '.join(sorted(duplicates))} "
+                "(each name must be unique)"
+            )
+        return self
 
 
 class Settings(BaseSettings):
