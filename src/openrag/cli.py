@@ -40,6 +40,10 @@ def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> No
     """Run the API server."""
     import uvicorn
 
+    try:  # check the configuration first, so a mistake is one line, not a traceback
+        load_config()
+    except (ConfigFileError, ValidationError) as exc:
+        _fail(str(exc))
     uvicorn.run("openrag.api.app:create_app", factory=True, host=host, port=port, reload=reload)
 
 

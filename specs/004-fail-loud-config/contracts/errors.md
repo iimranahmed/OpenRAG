@@ -8,6 +8,10 @@
 | `OPENRAG_CONFIG` / `--config` names a missing file or a folder | refuses to start | `Configuration file not found: /etc/openrag/openrag.yml (resolved: …)` |
 | Config file exists but can't be read | refuses to start | `Configuration file can't be read: <path> (<reason>)` |
 | No explicit path, no `./openrag.yaml` | starts with defaults | (unchanged) |
+| `OPENRAG_CONFIG` set but empty | treated as unset | (default location) |
+
+`openrag serve` checks the configuration before starting the server, so these print one
+line (`Error: …`) and exit 1, like `openrag sources`.
 
 ## `POST /v1/sources/{name}/sync`
 

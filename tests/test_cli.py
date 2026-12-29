@@ -38,3 +38,14 @@ def test_search_with_missing_folder_exits_with_message(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert str(missing) in result.output
     assert "Traceback" not in result.output
+
+
+def test_serve_with_a_bad_config_prints_one_line_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #33: `openrag serve` should fail like `openrag sources` does."""
+    monkeypatch.setenv("OPENRAG_CONFIG", str(tmp_path / "missing.yaml"))
+    result = CliRunner().invoke(app, ["serve"])
+    assert result.exit_code == 1
+    assert "Error: Configuration file not found" in result.output
+    assert "Traceback" not in result.output

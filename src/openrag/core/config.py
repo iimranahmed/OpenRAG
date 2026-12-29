@@ -204,6 +204,8 @@ def load_config(path: Path | str | None = None) -> OpenRAGConfig:
     else:
         settings = Settings()
         path, explicit = settings.config, "config" in settings.model_fields_set
+        if explicit and str(path) in ("", "."):  # OPENRAG_CONFIG= left empty: treat as unset
+            path, explicit = Path("openrag.yaml"), False
     if not path.is_file():
         if explicit or path.exists():
             raise ConfigFileError(
