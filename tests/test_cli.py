@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from openrag.cli import app
@@ -12,3 +13,20 @@ def test_search_path_indexes_and_finds(docs_dir: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "indexed 2 documents" in result.output
     assert "exponential backoff" in result.output
+
+
+def test_sources_with_missing_config_file_exits_with_message(tmp_path: Path) -> None:
+    result = CliRunner().invoke(app, ["sources", "--config", str(tmp_path / "nope.yaml")])
+    assert result.exit_code == 1
+    assert "nope.yaml" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_sources_without_any_config_lists_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENRAG_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, ["sources"])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == ""

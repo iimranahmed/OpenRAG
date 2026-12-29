@@ -5,9 +5,71 @@ import pytest
 
 from openrag.core.config import load_config
 
+# --- Spec 004 US2 (#21): explicit vs implicit configuration location
 
-def test_missing_file_gives_defaults(tmp_path: Path) -> None:
-    assert load_config(tmp_path / "nope.yaml").sources == []
+
+def test_explicit_missing_file_is_an_error(tmp_path: Path) -> None:
+    from openrag.core.config import ConfigFileError
+
+    with pytest.raises(ConfigFileError, match="not found: .*nope.yaml"):
+        load_config(tmp_path / "nope.yaml")
+    with pytest.raises(ConfigFileError, match="not found"):
+        load_config(tmp_path)  # a directory, not a file
+
+
+def test_explicit_relative_path_shows_given_and_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openrag.core.config import ConfigFileError
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigFileError) as exc:
+        load_config("conf/typo.yml")
+    assert "conf/typo.yml" in str(exc.value) and str(tmp_path) in str(exc.value)
+
+
+@pytest.mark.parametrize("where", ["environment", "dotenv"])
+def test_openrag_config_pointing_nowhere_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    from openrag.core.config import ConfigFileError
+
+    monkeypatch.delenv("OPENRAG_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)
+    missing = tmp_path / "etc" / "openrag.yml"
+    if where == "environment":
+        monkeypatch.setenv("OPENRAG_CONFIG", str(missing))
+    else:
+        (tmp_path / ".env").write_text(f"OPENRAG_CONFIG={missing}\n")
+    with pytest.raises(ConfigFileError, match="openrag.yml"):
+        load_config()
+
+
+def test_implicit_default_missing_gives_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENRAG_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)  # no openrag.yaml, no .env here
+    assert load_config().sources == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
+@pytest.mark.parametrize("explicit", [True, False])
+def test_unreadable_config_file_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit: bool
+) -> None:
+    from openrag.core.config import ConfigFileError
+
+    monkeypatch.delenv("OPENRAG_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)
+    cfg = tmp_path / "openrag.yaml"
+    cfg.write_text("sources: []\n")
+    cfg.chmod(0)
+    try:
+        with pytest.raises(ConfigFileError, match="can't be read"):
+            load_config(cfg if explicit else None)
+    finally:
+        cfg.chmod(0o644)
 
 
 def test_env_expansion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
