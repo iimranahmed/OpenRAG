@@ -24,7 +24,7 @@ choices are in [`docs/adr/`](adr/README.md).
 | 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | [#5](https://github.com/iimranahmed/OpenRAG/issues/5), [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
 | 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), [#22](https://github.com/iimranahmed/OpenRAG/issues/22) | P2 | M, M, S |
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | 🧱 | [#3](https://github.com/iimranahmed/OpenRAG/issues/3) | P0 | L |
-| 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | [#13](https://github.com/iimranahmed/OpenRAG/issues/13), [#21](https://github.com/iimranahmed/OpenRAG/issues/21) | P2 | XS, XS |
+| 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | ~~[#13](https://github.com/iimranahmed/OpenRAG/issues/13)~~ ✅, [#21](https://github.com/iimranahmed/OpenRAG/issues/21) | P2 | XS |
 | 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🧱 | [#4](https://github.com/iimranahmed/OpenRAG/issues/4) | P0 | L |
 | 2 | [F2.2 Jira connector](#f22-jira-connector) | 🧱 | [#7](https://github.com/iimranahmed/OpenRAG/issues/7) | P1 | L |
 | 2 | [F2.3 Confluence connector](#f23-confluence-connector) | 🧱 | [#8](https://github.com/iimranahmed/OpenRAG/issues/8) | P1 | L |
@@ -150,7 +150,7 @@ groundedness check (later, with F3.2).
 | API: `POST /v1/feedback` (answer feedback) | ⬜ listed in the README, not implemented | _none yet_ (with F1.5 / F3.2) |
 | CLI: `version`, `serve`, `sources`, `search` | ✅ | |
 | Docker Compose: Postgres + API; optional services behind profiles | ✅ | |
-| CI on Python 3.11–3.13 with real pgvector | ✅ | #13 (actions off Node 20) |
+| CI on Python 3.11–3.13 with real pgvector | ✅ | #13 |
 | Error when an explicitly set config file is missing (now falls back to defaults) | ⬜ | #21 |
 
 ## Phase 2: Enterprise sources
