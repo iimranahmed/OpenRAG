@@ -36,11 +36,11 @@ We will not migrate existing data in place. On startup, `PgVectorStore.open()`:
 - The code is much smaller and easier to review (PR #2 lost its maintenance machinery).
 - Changing embedding model, embedding size or stemming language means a full re-sync,
   which costs time (and embedding API calls) on large corpora.
-- Only the embedding **size** is checked, not the model. Switching to a different
-  model with the same size is not detected: old and new vectors are mixed in one table
-  and vector search degrades silently. Until
-  [#22](https://github.com/iimranahmed/OpenRAG/issues/22) records the model with the
-  table, drop and re-sync by hand whenever the embedding model changes.
+- Only the embedding **size** was checked at first, not the model, so a same-size model
+  change mixed incompatible vectors silently. Since
+  [#22](https://github.com/iimranahmed/OpenRAG/issues/22) (spec 005), new tables record
+  the embedder (`provider/model`) and a change is refused at startup like any other
+  mismatch; tables created earlier start with a warning until they are rebuilt.
 - Any future schema change must either be backwards compatible with existing tables or
   ship with this drop-and-re-sync path. A real in-place migration needs a spec that
   makes the case for it, and a new ADR superseding this one.

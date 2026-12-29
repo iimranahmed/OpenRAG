@@ -321,8 +321,10 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
   `embeddings` in `openrag.yaml` to `provider: openai`. Changing dimensions needs a new
   `vector_store.table`.
 - If the API refuses to start because the chunk table doesn't match the configuration
-  (e.g. it was created before full-text search, or with another embedding size or
-  stemming language), drop it and sync again. Syncing is safe to repeat:
+  (e.g. it was created before full-text search, or with another embedding model, size or
+  stemming language), drop it and sync again. Tables created before OpenRAG recorded the
+  embedding model start with a warning instead; rebuild them the same way to enable the
+  model check. Syncing is safe to repeat:
   `docker compose -f deploy/docker-compose.yml exec postgres psql -U openrag -c 'DROP TABLE openrag_chunks'`
 - Backends that aren't wired in yet (OpenSearch, Redis, MinIO) are behind
   `--profile full`; Neo4j is behind `--profile graph`.
