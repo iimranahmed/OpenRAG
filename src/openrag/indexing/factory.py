@@ -30,6 +30,7 @@ def build_embedder(config: EmbeddingConfig) -> Embedder:
         return HashEmbedder(config.dimensions)
     if config.provider == "openai":
         return OpenAICompatibleEmbedder(
+            provider=config.provider,
             model=config.model,
             dimensions=config.dimensions,
             api_key=os.environ.get(config.api_key_env, ""),

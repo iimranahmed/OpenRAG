@@ -14,6 +14,8 @@ from openrag.indexing.memory import tokenize
 
 
 class HashEmbedder:
+    identity = "hash"
+
     def __init__(self, dimensions: int = 256) -> None:
         self.dimensions = dimensions
 

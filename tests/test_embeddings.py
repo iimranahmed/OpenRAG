@@ -41,3 +41,29 @@ async def test_openai_embedder_rejects_wrong_dimensions() -> None:
     e = OpenAICompatibleEmbedder("m", dimensions=4, client=_mock_client([], 3))
     with pytest.raises(ValueError, match="3 dimensions"):
         await e.embed(["a"])
+
+
+# --- Spec 005 (#22): embedder identity
+
+
+def test_embedder_identities() -> None:
+    from openrag.embeddings import HashEmbedder, OpenAICompatibleEmbedder
+
+    assert HashEmbedder(dimensions=64).identity == "hash"
+    assert OpenAICompatibleEmbedder(model="m", dimensions=8).identity == "openai/m"
+    assert OpenAICompatibleEmbedder(model="m", dimensions=8, provider="azure").identity == "azure/m"
+    other_host = OpenAICompatibleEmbedder(
+        model="m", dimensions=8, api_key="k", base_url="http://localhost:11434/v1"
+    )
+    assert other_host.identity == "openai/m"  # address and key don't identify the model
+
+
+def test_build_embedder_passes_the_provider() -> None:
+    from openrag.core.config import EmbeddingConfig
+    from openrag.indexing.factory import build_embedder
+
+    assert build_embedder(EmbeddingConfig()).identity == "hash"
+    emb = build_embedder(
+        EmbeddingConfig(provider="openai", model="text-embedding-3-small", dimensions=1536)
+    )
+    assert emb.identity == "openai/text-embedding-3-small"

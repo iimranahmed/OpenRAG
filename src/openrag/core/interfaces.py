@@ -29,6 +29,9 @@ class Chunker(Protocol):
 
 class Embedder(Protocol):
     dimensions: int
+    # Which model makes the vectors ("hash", or "<provider>/<model>"). Stores record it so a
+    # model change is detected (spec 005). Server address and keys are not part of it.
+    identity: str
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
