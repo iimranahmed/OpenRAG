@@ -59,12 +59,12 @@ explicit path and no `openrag.yaml` → defaults (spec US2).
 
 ### Tests for User Story 2 (MANDATORY - write first) ⚠️
 
-- [ ] T004 [P] [US2] Unit tests in tests/test_config.py: `load_config(path)` with a missing file or a directory → `ConfigFileError` naming the path as given and resolved; `OPENRAG_CONFIG` set (environment, and in `./.env`) to a missing file → `ConfigFileError`; no `OPENRAG_CONFIG` and no `./openrag.yaml` (chdir to an empty tmp dir) → defaults; an existing but unreadable file (chmod 000, skipped as root) → `ConfigFileError` for both explicit and implicit locations. Replace the existing `test_missing_file_gives_defaults`, which asserts the old explicit-path behaviour (FR-002, FR-003; `data-model.md` Configuration location)
-- [ ] T005 [P] [US2] CLI tests in tests/test_cli.py: `openrag sources --config /nope.yaml` exits 1 with a message naming the file; `openrag sources` in a folder without `openrag.yaml` lists nothing and exits 0
+- [X] T004 [P] [US2] Unit tests in tests/test_config.py: `load_config(path)` with a missing file or a directory → `ConfigFileError` naming the path as given and resolved; `OPENRAG_CONFIG` set (environment, and in `./.env`) to a missing file → `ConfigFileError`; no `OPENRAG_CONFIG` and no `./openrag.yaml` (chdir to an empty tmp dir) → defaults; an existing but unreadable file (chmod 000, skipped as root) → `ConfigFileError` for both explicit and implicit locations. Replace the existing `test_missing_file_gives_defaults`, which asserts the old explicit-path behaviour (FR-002, FR-003; `data-model.md` Configuration location)
+- [X] T005 [P] [US2] CLI tests in tests/test_cli.py: `openrag sources --config /nope.yaml` exits 1 with a message naming the file; `openrag sources` in a folder without `openrag.yaml` lists nothing and exits 0
 
 ### Implementation for User Story 2
 
-- [ ] T006 [US2] In src/openrag/core/config.py add `ConfigFileError` and the explicit/implicit logic in `load_config` per research R2 (`data-model.md` Configuration location: explicit = argument given or `config` in `Settings().model_fields_set`); in src/openrag/cli.py make `sources --config` default to `None` and turn `ConfigFileError` (and config `ValidationError`) into exit 1 with the message. T004–T005 pass; run `make lint typecheck test`
+- [X] T006 [US2] In src/openrag/core/config.py add `ConfigFileError` and the explicit/implicit logic in `load_config` per research R2 (`data-model.md` Configuration location: explicit = argument given or `config` in `Settings().model_fields_set`); in src/openrag/cli.py make `sources --config` default to `None` and turn `ConfigFileError` (and config `ValidationError`) into exit 1 with the message. T004–T005 pass; run `make lint typecheck test`
 
 ---
 

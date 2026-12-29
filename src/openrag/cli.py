@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
+from pydantic import ValidationError
 
 from openrag import __version__
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
-from openrag.core.config import AccessConfig, SourceConfig, load_config
+from openrag.core.config import AccessConfig, ConfigFileError, SourceConfig, load_config
 from openrag.core.interfaces import ChunkStore
 from openrag.core.models import Principal, SourceType
 from openrag.embeddings import HashEmbedder
@@ -20,6 +21,11 @@ from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import ingest
 
 app = typer.Typer(help="OpenRAG: permission-aware RAG over your organization's knowledge.")
+
+
+def _fail(message: str) -> NoReturn:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=1)
 
 
 @app.command()
@@ -37,9 +43,17 @@ def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> No
 
 
 @app.command()
-def sources(config: Path = Path("openrag.yaml")) -> None:
+def sources(
+    config: Annotated[
+        Path | None, typer.Option(help="Config file (default: $OPENRAG_CONFIG or openrag.yaml)")
+    ] = None,
+) -> None:
     """List sources configured in openrag.yaml."""
-    for s in load_config(config).sources:
+    try:
+        cfg = load_config(config)
+    except (ConfigFileError, ValidationError) as exc:  # spec 004: a message, not a traceback
+        _fail(str(exc))
+    for s in cfg.sources:
         typer.echo(f"{s.name}\t{s.type}")
 
 

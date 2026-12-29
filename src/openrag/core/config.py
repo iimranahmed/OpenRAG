@@ -170,6 +170,10 @@ class OpenRAGConfig(BaseModel):
         return self
 
 
+class ConfigFileError(Exception):
+    """The configuration file the operator asked for is missing or unreadable (spec 004)."""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OPENRAG_", env_file=".env", extra="ignore")
 
@@ -193,10 +197,26 @@ def load_config(path: Path | str | None = None) -> OpenRAGConfig:
     ${VAR} references are filled from the environment, then from ./.env in the working
     directory; real environment variables take precedence.
     """
-    path = Path(path) if path else Settings().config
-    if not path.exists():
+    # Explicit: passed in, or OPENRAG_CONFIG set (environment or .env). A missing explicit
+    # file is an error; only the implicit default may be absent (spec 004, #21).
+    if path:
+        path, explicit = Path(path), True
+    else:
+        settings = Settings()
+        path, explicit = settings.config, "config" in settings.model_fields_set
+    if not path.is_file():
+        if explicit or path.exists():
+            raise ConfigFileError(
+                f"Configuration file not found: {path} (resolved: {path.resolve()})"
+            )
         return OpenRAGConfig()
-    raw = yaml.safe_load(path.read_text()) or {}
+    try:
+        text = path.read_text()
+    except OSError as exc:
+        raise ConfigFileError(
+            f"Configuration file can't be read: {path} ({exc.strerror or exc})"
+        ) from None
+    raw = yaml.safe_load(text) or {}
     # ./.env fills in variables that aren't set in the real environment. It is read,
     # not loaded: os.environ is left untouched.
     env = {**dotenv_values(Path.cwd() / ".env"), **os.environ}
