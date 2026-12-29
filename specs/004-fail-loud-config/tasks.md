@@ -22,7 +22,7 @@ tested against real pgvector.
 
 ## Phase 1: Setup
 
-- [ ] T001 Run `make lint typecheck test` and `make test-integration` on `004-fail-loud-config` (Makefile) and record a green baseline
+- [X] T001 Run `make lint typecheck test` and `make test-integration` on `004-fail-loud-config` (Makefile) and record a green baseline
 
 ---
 
@@ -41,11 +41,11 @@ error is created inside US3.)
 
 ### Tests for User Story 1 (MANDATORY - write first) ⚠️
 
-- [ ] T002 [P] [US1] Unit tests in tests/test_config.py: two sources named `docs` → `ValidationError` naming `docs`; `docs` ×2 and `repo` ×3 → one error naming both; `docs` and `Docs` accepted; unique names accepted; a YAML file with duplicates fails in `load_config()`; `create_app()` with such a config refuses (FR-001)
+- [X] T002 [P] [US1] Unit tests in tests/test_config.py: two sources named `docs` → `ValidationError` naming `docs`; `docs` ×2 and `repo` ×3 → one error naming both; `docs` and `Docs` accepted; unique names accepted; a YAML file with duplicates fails in `load_config()`; `create_app()` with such a config refuses (FR-001)
 
 ### Implementation for User Story 1
 
-- [ ] T003 [US1] In src/openrag/core/config.py add an `OpenRAGConfig` model validator enforcing `data-model.md` `OpenRAGConfig.sources[].name` uniqueness, with the message from contracts/errors.md. T002 passes; run `make lint typecheck test`
+- [X] T003 [US1] In src/openrag/core/config.py add an `OpenRAGConfig` model validator enforcing `data-model.md` `OpenRAGConfig.sources[].name` uniqueness, with the message from contracts/errors.md. T002 passes; run `make lint typecheck test`
 
 ---
 

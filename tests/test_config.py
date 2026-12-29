@@ -56,3 +56,47 @@ def test_config_file_with_unprotected_source_is_refused(tmp_path: Path) -> None:
     cfg_file.write_text("sources:\n  - {type: files, name: private-notes, options: {path: /tmp}}\n")
     with pytest.raises(ValidationError, match="private-notes"):
         load_config(cfg_file)
+
+
+# --- Spec 004 US1 (#25): duplicate source names
+
+
+def _src(name: str) -> dict[str, object]:
+    return {"type": "files", "name": name, "options": {"path": "/tmp"}, "access": {"public": True}}
+
+
+def test_duplicate_source_names_are_refused() -> None:
+    from pydantic import ValidationError
+
+    from openrag.core.config import OpenRAGConfig
+
+    with pytest.raises(ValidationError, match=r"Duplicate source names: docs \(each name"):
+        OpenRAGConfig.model_validate({"sources": [_src("docs"), _src("docs")]})
+    with pytest.raises(ValidationError, match="Duplicate source names: docs, repo"):
+        OpenRAGConfig.model_validate(
+            {"sources": [_src("repo"), _src("docs"), _src("repo"), _src("docs"), _src("repo")]}
+        )
+
+
+def test_names_differing_in_case_and_unique_names_are_fine() -> None:
+    from openrag.core.config import OpenRAGConfig
+
+    cfg = OpenRAGConfig.model_validate({"sources": [_src("docs"), _src("Docs"), _src("repo")]})
+    assert [s.name for s in cfg.sources] == ["docs", "Docs", "repo"]
+
+
+def test_duplicate_names_fail_config_loading_and_app_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic import ValidationError
+
+    from openrag.api.app import create_app
+
+    cfg_file = tmp_path / "openrag.yaml"
+    src = "  - {type: files, name: docs, options: {path: /tmp}, access: {public: true}}\n"
+    cfg_file.write_text("sources:\n" + src + src)
+    with pytest.raises(ValidationError, match="docs"):
+        load_config(cfg_file)
+    monkeypatch.setenv("OPENRAG_CONFIG", str(cfg_file))
+    with pytest.raises(ValidationError, match="docs"):
+        create_app()
