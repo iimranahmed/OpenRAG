@@ -11,12 +11,12 @@ description: "Task list for 005-embedding-model-check (issue #22)"
 
 ## Phase 1: Setup
 
-- [ ] T001 Run `make lint typecheck test` and `make test-integration` on `005-embedding-model-check` (Makefile) for a green baseline
+- [X] T001 Run `make lint typecheck test` and `make test-integration` on `005-embedding-model-check` (Makefile) for a green baseline
 
 ## Phase 2: Foundational
 
-- [ ] T002 [P] Write failing tests in tests/test_embeddings.py: `HashEmbedder(...).identity == "hash"`; `OpenAICompatibleEmbedder(model="m", dimensions=8).identity == "openai/m"` and with `provider="azure"` → `"azure/m"`; `build_embedder` passes the configured provider; identity ignores base URL and key (`data-model.md` Embedder.identity)
-- [ ] T003 Add `identity: str` to the `Embedder` protocol in src/openrag/core/interfaces.py and implement it in src/openrag/embeddings/hashing.py and src/openrag/embeddings/openai_compat.py (new `provider` argument, default `openai`), passing `config.provider` from src/openrag/indexing/factory.py, per `data-model.md` Embedder.identity. T002 passes
+- [X] T002 [P] Write failing tests in tests/test_embeddings.py: `HashEmbedder(...).identity == "hash"`; `OpenAICompatibleEmbedder(model="m", dimensions=8).identity == "openai/m"` and with `provider="azure"` → `"azure/m"`; `build_embedder` passes the configured provider; identity ignores base URL and key (`data-model.md` Embedder.identity)
+- [X] T003 Add `identity: str` to the `Embedder` protocol in src/openrag/core/interfaces.py and implement it in src/openrag/embeddings/hashing.py and src/openrag/embeddings/openai_compat.py (new `provider` argument, default `openai`), passing `config.provider` from src/openrag/indexing/factory.py, per `data-model.md` Embedder.identity. T002 passes
 
 ## Phase 3: User Story 1 - Changing the embedding model is caught at startup (P1) 🎯
 

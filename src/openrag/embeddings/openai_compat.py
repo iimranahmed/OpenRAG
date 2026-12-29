@@ -17,8 +17,10 @@ class OpenAICompatibleEmbedder:
         batch_size: int = 64,
         client: httpx.AsyncClient | None = None,
         send_dimensions: bool = True,
+        provider: str = "openai",
     ) -> None:
         self.model = model
+        self.identity = f"{provider}/{model}"
         self.dimensions = dimensions
         self.batch_size = batch_size
         self.send_dimensions = send_dimensions
