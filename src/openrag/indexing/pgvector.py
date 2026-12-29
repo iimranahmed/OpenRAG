@@ -279,6 +279,17 @@ class PgVectorStore:
                         f"was built with embedding model '{built_with}', but the configured "
                         f"embedder is '{self.embedder.identity}'"
                     )
+            elif not problems and comment:
+                # Someone replaced OpenRAG's record (review of #35): say so, rather than
+                # calling it an old table. Startup still writes nothing.
+                log.warning(
+                    "Table %s: the embedding column's comment (%r) isn't OpenRAG's model "
+                    "record; it may have been overwritten, so a model change can't be "
+                    "detected. Rebuild the table (drop it and sync again) to restore the "
+                    "check, and leave that comment as OpenRAG writes it.",
+                    t,
+                    comment[:80],
+                )
             elif not problems:
                 # Created before the model was recorded (spec 005, clarified B): don't
                 # write anything at startup; just say the check isn't possible yet.

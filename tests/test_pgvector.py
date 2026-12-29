@@ -740,3 +740,25 @@ async def test_table_without_a_model_record_warns_and_is_left_alone(caplog) -> N
             and "sync again" in warnings[0]
         )
         assert await _embedding_comment(t) is None
+
+
+async def test_overwritten_model_record_gets_its_own_warning(caplog) -> None:  # type: ignore[no-untyped-def]
+    """Review of #35: a foreign comment isn't an 'old table'; say it was overwritten."""
+    import logging
+
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
+    async with _table() as t:
+        await _open(t, HashEmbedder(dimensions=64))
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(
+                sql.SQL("COMMENT ON COLUMN {}.embedding IS 'my notes about vectors'").format(
+                    sql.Identifier(t)
+                )
+            )
+        await _open(t, _Named("openai/other-model"))
+        [msg] = [r.getMessage() for r in caplog.records if t in r.getMessage()]
+        assert "overwritten" in msg and "my notes about vectors" in msg and "sync again" in msg
+        assert "created before" not in msg

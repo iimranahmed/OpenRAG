@@ -40,7 +40,8 @@ We will not migrate existing data in place. On startup, `PgVectorStore.open()`:
   change mixed incompatible vectors silently. Since
   [#22](https://github.com/iimranahmed/OpenRAG/issues/22) (spec 005), new tables record
   the embedder (`provider/model`) and a change is refused at startup like any other
-  mismatch; tables created earlier start with a warning until they are rebuilt.
+  mismatch; tables created earlier start with a warning until they are rebuilt. The
+  record is a column comment, so overwriting it disables the check (with its own warning).
 - Any future schema change must either be backwards compatible with existing tables or
   ship with this drop-and-re-sync path. A real in-place migration needs a spec that
   makes the case for it, and a new ADR superseding this one.
