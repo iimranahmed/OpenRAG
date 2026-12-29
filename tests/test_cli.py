@@ -30,3 +30,11 @@ def test_sources_without_any_config_lists_nothing(
     result = CliRunner().invoke(app, ["sources"])
     assert result.exit_code == 0, result.output
     assert result.output.strip() == ""
+
+
+def test_search_with_missing_folder_exits_with_message(tmp_path: Path) -> None:
+    missing = tmp_path / "does-not-exist"
+    result = CliRunner().invoke(app, ["search", "x", "--path", str(missing)])
+    assert result.exit_code == 1
+    assert str(missing) in result.output
+    assert "Traceback" not in result.output

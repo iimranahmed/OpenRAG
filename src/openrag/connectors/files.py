@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import mimetypes
+import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
 from openrag.core.models import Document, SourceType
@@ -31,10 +33,22 @@ class FilesConnector:
         self.acl = config.access.to_acl()
         self._cursor: str | None = None
 
+    def _check_root(self) -> None:
+        """Fail clearly if the source folder can't be synced (spec 004 FR-004)."""
+        if not self.root.exists():
+            raise SourceUnavailable(self.name, self.root, "does not exist")
+        if not self.root.is_dir():
+            raise SourceUnavailable(self.name, self.root, "is not a folder")
+        if not os.access(self.root, os.R_OK | os.X_OK):
+            raise SourceUnavailable(self.name, self.root, "cannot be read")
+
     def _paths(self) -> list[Path]:
         seen: set[Path] = set()
-        for pattern in self.include:
-            seen.update(p for p in self.root.glob(pattern) if p.is_file())
+        try:
+            for pattern in self.include:
+                seen.update(p for p in self.root.glob(pattern) if p.is_file())
+        except PermissionError:
+            raise SourceUnavailable(self.name, self.root, "cannot be read") from None
         return sorted(seen)
 
     def _since_timestamp(self, since: str | None) -> float:
@@ -53,6 +67,7 @@ class FilesConnector:
         return float(mtime)
 
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
+        self._check_root()  # before yielding anything: a failed sync writes nothing
         since_ts = self._since_timestamp(since)
         latest = since_ts
         for path in self._paths():

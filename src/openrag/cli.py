@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from openrag import __version__
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
+from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import AccessConfig, ConfigFileError, SourceConfig, load_config
 from openrag.core.interfaces import ChunkStore
 from openrag.core.models import Principal, SourceType
@@ -84,7 +85,10 @@ def search(
             crumb = hit.chunk.metadata.get("breadcrumb", hit.chunk.document_id)
             typer.echo(f"[{hit.score:.4f}] {crumb}\n    {hit.chunk.content[:160]!r}\n")
 
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    except SourceUnavailable as exc:  # spec 004: a message, not a traceback
+        _fail(str(exc))
 
 
 if __name__ == "__main__":

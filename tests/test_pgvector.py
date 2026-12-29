@@ -762,3 +762,57 @@ async def test_overwritten_model_record_gets_its_own_warning(caplog) -> None:  #
         [msg] = [r.getMessage() for r in caplog.records if t in r.getMessage()]
         assert "overwritten" in msg and "my notes about vectors" in msg and "sync again" in msg
         assert "created before" not in msg
+
+
+def test_failed_resync_leaves_indexed_rows_untouched(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Spec 004 FR-006: a sync that fails on a missing folder writes nothing."""
+    import shutil
+
+    from fastapi.testclient import TestClient
+    from psycopg import connect, sql
+
+    from openrag.api.app import create_app
+    from openrag.core.config import (
+        AccessConfig,
+        EmbeddingConfig,
+        OpenRAGConfig,
+        SourceConfig,
+        StoreConfig,
+    )
+    from openrag.core.models import SourceType
+
+    assert PG_URL
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("# A\n\nalpha reconciliation")
+    (folder / "b.md").write_text("# B\n\nbeta reconciliation")
+    table = f"test_fail_{uuid.uuid4().hex[:8]}"
+    cfg = OpenRAGConfig(
+        embeddings=EmbeddingConfig(dimensions=64),
+        vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
+        keyword_store=StoreConfig(type="postgres"),
+        sources=[
+            SourceConfig(
+                type=SourceType.FILES,
+                name="docs",
+                options={"path": str(folder)},
+                access=AccessConfig(public=True),
+            )
+        ],
+    )
+
+    def rows() -> list[tuple[str, str]]:
+        with connect(PG_URL) as conn:
+            q = sql.SQL("SELECT id, content FROM {} ORDER BY id").format(sql.Identifier(table))
+            return conn.execute(q).fetchall()  # type: ignore[return-value]
+
+    try:
+        with TestClient(create_app(cfg)) as c:
+            assert c.post("/v1/sources/docs/sync").status_code == 200
+            before = rows()
+            shutil.rmtree(folder)
+            assert c.post("/v1/sources/docs/sync?full=true").status_code == 409
+            assert rows() == before and len(before) == 2
+    finally:
+        with connect(PG_URL, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))

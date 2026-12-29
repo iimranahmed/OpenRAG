@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from openrag import __version__
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
+from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import OpenRAGConfig, load_config
 from openrag.core.models import Principal, ScoredChunk
 from openrag.indexing.factory import build_index
@@ -96,6 +97,8 @@ def create_app(config: OpenRAGConfig | None = None) -> FastAPI:
             result = await ingest(connector, TextChunker(), request.app.state.writers, since)
         except NotImplementedError as exc:
             raise HTTPException(501, str(exc)) from exc
+        except SourceUnavailable as exc:  # spec 004: say what to fix; cursor stays as it was
+            raise HTTPException(409, str(exc)) from None
         request.app.state.cursors[name] = result.cursor
         return result
 
