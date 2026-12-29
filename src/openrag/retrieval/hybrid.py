@@ -15,13 +15,19 @@ class HybridRetriever:
         self.searchers = list(searchers)
         self.candidates = candidates_per_store
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]:
         if not self.searchers:
             return []
         if len(self.searchers) == 1:
-            return await self.searchers[0].search(query, principal, top_k)
+            return await self.searchers[0].search(query, principal, top_k, sources)
         per_store = max(self.candidates, top_k)
         results = await asyncio.gather(
-            *(s.search(query, principal, per_store) for s in self.searchers)
+            *(s.search(query, principal, per_store, sources) for s in self.searchers)
         )
         return reciprocal_rank_fusion(results, top_k=top_k)

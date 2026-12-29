@@ -55,7 +55,9 @@ Invariant: the set of marker numbers in `answer` equals `{c.id for c in citation
 | `fallbacks` | `true` | Anthropic (server-side refusal fallbacks) |
 | `temperature` | 0.1 (existing) | OpenAI-compatible only |
 | `base_url` | `https://api.openai.com/v1` | OpenAI-compatible |
-| `api_key_env` | `OPENAI_API_KEY` | OpenAI-compatible (Anthropic uses the SDK's own resolution) |
+| `api_key_env` | `OPENAI_API_KEY` | OpenAI-compatible (Anthropic uses the SDK's own resolution); if set but the variable is empty, nothing is sent and the error says so |
+| `token_param` | `max_tokens` | OpenAI-compatible: `max_tokens` (Ollama, vLLM) or `max_completion_tokens` (newer OpenAI reasoning models) |
+| `send_temperature` | `true` | OpenAI-compatible: turn off for models that reject `temperature` |
 
 ## GenerationConfig (new, `generation:` in openrag.yaml)
 

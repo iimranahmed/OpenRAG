@@ -59,6 +59,10 @@ class LLMConfig(ModelConfig):
     # temperature (inherited) is sent to OpenAI-compatible endpoints only.
     base_url: str = "https://api.openai.com/v1"  # OpenAI-compatible only
     api_key_env: str = "OPENAI_API_KEY"  # OpenAI-compatible only; "" for keyless local servers
+    # OpenAI-compatible only: newer OpenAI reasoning models want max_completion_tokens and
+    # reject temperature; Ollama and vLLM use max_tokens (review of #31).
+    token_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
+    send_temperature: bool = True
 
 
 class GenerationConfig(BaseModel):

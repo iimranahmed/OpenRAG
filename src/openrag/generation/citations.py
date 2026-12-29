@@ -11,13 +11,22 @@ from openrag.generation.prompt import NO_ANSWER, DocumentBlock
 NO_ANSWER_MESSAGE = "I couldn't find an answer to that in the sources available to you."
 
 _MARKER = re.compile(r"(\s*)\[(\d+(?:\s*,\s*\d+)*)\]")
+# Code is copied as is: `inline code` and ``` fenced blocks ``` never hold citations,
+# so `items[0]` survives (review of #31).
+_CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
+_NO_ANSWER_LEAD = re.compile(r"^[\s*_`]*" + NO_ANSWER + r"\b[\s*_`]*(?:[-:.,\u2013\u2014]|$)")
+
+
+def _is_no_answer(reply: str) -> bool:
+    """`NO_ANSWER`, also emphasised or followed by an explanation."""
+    return bool(_NO_ANSWER_LEAD.match(reply.strip()))
 
 
 def finalize(reply: str, documents: Sequence[DocumentBlock]) -> tuple[str, list[Citation]]:
     """Drop markers that name no document, renumber the rest 1..m by first appearance,
     and build one citation per cited document. Citations only ever name documents
     that were given to the model."""
-    if reply.strip().strip(".!").strip() == NO_ANSWER:
+    if _is_no_answer(reply):
         return NO_ANSWER_MESSAGE, []
     by_number = {d.number: d for d in documents}
     renumber: dict[int, int] = {}
@@ -34,7 +43,14 @@ def finalize(reply: str, documents: Sequence[DocumentBlock]) -> tuple[str, list[
             return ""
         return f"{match.group(1)}[{', '.join(str(k) for k in kept)}]"
 
-    text = _MARKER.sub(replace, reply).strip()
+    parts: list[str] = []
+    pos = 0
+    for code in _CODE.finditer(reply):
+        parts.append(_MARKER.sub(replace, reply[pos : code.start()]))
+        parts.append(code.group(0))
+        pos = code.end()
+    parts.append(_MARKER.sub(replace, reply[pos:]))
+    text = "".join(parts).strip()
     citations = [
         Citation(
             id=new,

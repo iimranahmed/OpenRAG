@@ -40,6 +40,10 @@ are swapped without code changes, while tests and development need no API key.
   in one place (the stores).
 - Indexed content does leave the deployment when a hosted provider is configured; use an
   OpenAI-compatible local model (Ollama, vLLM) to keep data on premises.
+- `Searcher.search` takes an optional `sources` filter, applied in each store's query like
+  permissions, so filtering by source never crowds a small source out.
+- Cut-off or empty model replies are errors (502), never presented as answers; `[n]`
+  inside code is never treated as a citation.
 - Answer quality depends on retrieval (no reranking yet, #10) and on the model following
   the citation format; there is no automated groundedness scoring until evaluation (F3.2).
 - Claude's native citations API (precise cited spans) is not used, so both providers

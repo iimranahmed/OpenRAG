@@ -31,8 +31,9 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
   `client.beta.messages.create(model=…, max_tokens=…, system=SYSTEM, messages=[{"role":
   "user", "content": prompt}], output_config={"effort": …}, betas=
   ["server-side-fallback-2026-07-01"], fallbacks="default")`. Read only `text` blocks;
-  check `stop_reason` first (`refusal` → `LLMRefused`; `max_tokens` → return what
-  arrived, marked truncated in logs).
+  check `stop_reason` first (`refusal` → `LLMRefused`; `max_tokens`, or an empty reply →
+  `LLMIncomplete`, logged, 502: a cut-off answer is never returned as complete; revised
+  after review of #31).
 - **Facts that shape it**:
   - **Model**: keep the configured default `claude-sonnet-5-5` (existing config; the
     reference says keep an existing ID). Newer `claude-sonnet-5-6` and the reference's
@@ -79,6 +80,11 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
 
 ## R4. Prompt and citation format (FR-005, FR-006, FR-008; US1, US3)
 
+- **Revised after review of #31**: `[n]` inside inline code or fenced code blocks is left
+  as is (array indexes like `items[0]` were being treated as citations); `NO_ANSWER` is
+  also recognised when emphasised or followed by an explanation; document titles are
+  collapsed to one line and escaped (`&`, `<`, `>`, `"`) like passage text.
+
 - **Decision**:
   - Passages are grouped **by document**; documents are numbered 1..k in ranking order
     (best passage first). The user message holds each document as a block
@@ -107,12 +113,14 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
 
 ## R6. Sources filter (FR-004)
 
-- **Decision**: validate names against configured sources (unknown → 400 naming them);
-  retrieve `retrieval.top_k` (default 50) candidates, keep those whose source (chunk
-  metadata `source_name`, else the document id prefix `<source>:`) is requested, then
-  select passages.
-- **Limitation**: a requested source with few hits among the 50 candidates yields fewer
-  passages. Pushing the filter into `Searcher.search` is a later improvement.
+- **Decision (revised after review of #31)**: validate names against configured sources
+  (unknown → 400 naming them), then pass them to retrieval: `Searcher.search(...,
+  sources=...)` applies the filter **in each store's query**, like permissions (Postgres:
+  `starts_with(document_id, source || ':')` in both vector and keyword queries; in-memory
+  stores: a pre-filter before scoring). A small source is no longer crowded out of the
+  candidates by a big one.
+- **Superseded**: filtering the top 50 candidates afterwards, which could wrongly answer
+  "no answer found" (reproduced by @tushar-karanje with 80 documents in another source).
 
 ## R7. Citation metadata on chunks
 

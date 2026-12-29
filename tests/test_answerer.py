@@ -137,3 +137,22 @@ async def test_no_passages_means_no_model_call(
     b = await answerer_for([files("ledger", restricted, groups=["payments"])], llm2)
     answer2 = await b.answer("ledger reconciliation", Principal(user_id="bob"))
     assert (answer2.answer, answer2.citations, llm2.calls) == (NO_ANSWER_MESSAGE, [], [])
+
+
+async def test_small_source_is_not_crowded_out_by_a_big_one(tmp_path: Path) -> None:
+    """Tushar's case: the source filter must apply in the store query, not after the top 50."""
+    big, small = tmp_path / "big", tmp_path / "small"
+    big.mkdir()
+    small.mkdir()
+    for i in range(80):
+        (big / f"note{i:02d}.md").write_text(
+            f"# Note {i}\n\nledger reconciliation quarterly report {i}"
+        )
+    (small / "answer.md").write_text("# Answer\n\nledger reconciliation is done by the vault team")
+    llm = FakeLLM("The vault team [1].")
+    a = await answerer_for([files("big", big), files("small", small)], llm)
+    answer = await a.answer("ledger reconciliation quarterly report", ANYONE, sources=["small"])
+    assert llm.calls, "the model should be asked: the small source has a matching passage"
+    prompt = llm.calls[0][1]
+    assert "vault team" in prompt and prompt.count("<passage>") == 1  # only the small source
+    assert [c.document_id for c in answer.citations] == ["small:answer.md"]

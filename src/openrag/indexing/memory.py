@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 
-from openrag.core.models import Chunk, Principal, ScoredChunk
+from openrag.core.models import Chunk, Principal, ScoredChunk, in_sources
 
 _TOKEN = re.compile(r"[a-z0-9_]+")
 
@@ -31,9 +31,19 @@ class InMemoryKeywordStore:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
             del self._chunks[cid], self._tf[cid]
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]:
         # ACL pre-filter: never score content the principal cannot see.
-        visible = [cid for cid, c in self._chunks.items() if c.acl.allows(principal)]
+        visible = [
+            cid
+            for cid, c in self._chunks.items()
+            if c.acl.allows(principal) and in_sources(c, sources)
+        ]
         if not visible:
             return []
         n = len(visible)
