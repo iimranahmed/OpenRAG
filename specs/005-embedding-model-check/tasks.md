@@ -41,7 +41,7 @@ description: "Task list for 005-embedding-model-check (issue #22)"
 ## Phase 5: Polish
 
 - [X] T008 [P] README.md rebuild note: model changes are detected for indexes built from now on; older ones warn until rebuilt. docs/adr/0005-check-only-startup-rebuild-by-resync.md: update the "only the size is checked" consequence with a note linking #22 (research R4)
-- [ ] T009 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times; open the PR with `Closes #22`, request review from `tushar-karanje` (and `abhinickz` once his invitation is accepted), move the board card to **In review**
+- [X] T009 Final gate: `make lint typecheck`, `make test`, `make test-integration` three times; open the PR with `Closes #22`, request review from `tushar-karanje` (and `abhinickz` once his invitation is accepted), move the board card to **In review**
 
 ## Dependencies
 T001 → T002 → T003 → US1 (T004 → T005) → US2 (T006 → T007, same file as T005) → Polish.
