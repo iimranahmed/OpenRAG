@@ -111,3 +111,45 @@ def test_access_change_applies_to_unchanged_files(
         assert second.post("/v1/sources/ledger/sync").json()["documents"] == 1
         assert second.post("/v1/search", json=query, headers=member).json()
         assert bool(second.post("/v1/search", json=query, headers=bob).json()) is bob_sees_it
+
+
+# --- Spec 004 US3 (#28): sync reports whole-source problems as 409
+
+
+def test_sync_of_missing_source_folders_is_409(tmp_path: Path) -> None:
+    srcs = [
+        SourceConfig(
+            type=t,
+            name=n,
+            options={"path": str(tmp_path / "nowhere")},
+            access=AccessConfig(public=True),
+        )
+        for t, n in ((SourceType.FILES, "docs"), (SourceType.GIT, "repo"))
+    ]
+    with TestClient(create_app(OpenRAGConfig(sources=srcs))) as c:
+        for name in ("docs", "repo"):
+            r = c.post(f"/v1/sources/{name}/sync")
+            assert r.status_code == 409
+            detail = r.json()["detail"]
+            assert f"Source '{name}'" in detail and "nowhere" in detail
+            assert "Traceback" not in r.text
+
+
+def test_failed_resync_keeps_the_cursor(tmp_path: Path) -> None:
+    import shutil
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("# A\n\nalpha")
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(folder)},
+        access=AccessConfig(public=True),
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        first = c.post("/v1/sources/docs/sync").json()["cursor"]
+        shutil.rmtree(folder)
+        assert c.post("/v1/sources/docs/sync").status_code == 409
+        [info] = c.get("/v1/sources").json()
+        assert info["cursor"] == first

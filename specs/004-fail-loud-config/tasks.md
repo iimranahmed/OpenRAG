@@ -78,15 +78,15 @@ path, cursor and indexed content unchanged (spec US3).
 
 ### Tests for User Story 3 (MANDATORY - write first) ⚠️
 
-- [ ] T007 [P] [US3] Unit tests in tests/test_connectors.py: files source with a missing path, a file instead of a folder, and an unreadable folder (chmod 000, skipped as root) → `SourceUnavailable` with `source`, `path` and the matching `reason` (`data-model.md` SourceUnavailable), raised before any document; git source with a missing path, a plain (non-git) folder, and with `git` absent (monkeypatched `subprocess.run` raising `FileNotFoundError`) → `SourceUnavailable`; an existing empty folder and an empty git repo → 0 documents, no error (FR-004, FR-005, FR-007)
-- [ ] T008 [P] [US3] API test in tests/test_api.py: sync of a files source and a git source with missing paths → 409, `detail` names the source and path, no traceback text; after a successful sync, making the folder disappear and syncing again → 409 and the stored cursor is unchanged (FR-006, FR-008; contracts/errors.md)
-- [ ] T009 [P] [US3] Integration test in tests/test_pgvector.py: sync a source into real pgvector, remove its folder, sync again → 409, and every previously indexed row is still there (FR-006)
-- [ ] T010 [P] [US3] CLI test in tests/test_cli.py: `openrag search QUERY --path /does/not/exist` exits 1 with a message naming the folder (FR-008)
+- [X] T007 [P] [US3] Unit tests in tests/test_connectors.py: files source with a missing path, a file instead of a folder, and an unreadable folder (chmod 000, skipped as root) → `SourceUnavailable` with `source`, `path` and the matching `reason` (`data-model.md` SourceUnavailable), raised before any document; git source with a missing path, a plain (non-git) folder, and with `git` absent (monkeypatched `subprocess.run` raising `FileNotFoundError`) → `SourceUnavailable`; an existing empty folder and an empty git repo → 0 documents, no error (FR-004, FR-005, FR-007)
+- [X] T008 [P] [US3] API test in tests/test_api.py: sync of a files source and a git source with missing paths → 409, `detail` names the source and path, no traceback text; after a successful sync, making the folder disappear and syncing again → 409 and the stored cursor is unchanged (FR-006, FR-008; contracts/errors.md)
+- [X] T009 [P] [US3] Integration test in tests/test_pgvector.py: sync a source into real pgvector, remove its folder, sync again → 409, and every previously indexed row is still there (FR-006)
+- [X] T010 [P] [US3] CLI test in tests/test_cli.py: `openrag search QUERY --path /does/not/exist` exits 1 with a message naming the folder (FR-008)
 
 ### Implementation for User Story 3
 
-- [ ] T011 [US3] Create src/openrag/connectors/errors.py with `SourceUnavailable` (`data-model.md` SourceUnavailable `source`, `path`, `reason`; message `Source '<source>': <path> <reason>`); in src/openrag/connectors/files.py check the root before listing (exists, is a folder, listable; `PermissionError` while listing → `SourceUnavailable`); in src/openrag/connectors/git.py raise it for a missing root, `FileNotFoundError` (git missing) and a non-zero `git ls-files` exit (git's first stderr line in the reason) (research R3). T007 passes
-- [ ] T012 [US3] In src/openrag/api/app.py map `SourceUnavailable` to 409 in the sync endpoint (cursor only stored on success, as today); in src/openrag/cli.py turn it into exit 1 with the message. T008–T010 pass; run `make lint typecheck test` and `make test-integration`
+- [X] T011 [US3] Create src/openrag/connectors/errors.py with `SourceUnavailable` (`data-model.md` SourceUnavailable `source`, `path`, `reason`; message `Source '<source>': <path> <reason>`); in src/openrag/connectors/files.py check the root before listing (exists, is a folder, listable; `PermissionError` while listing → `SourceUnavailable`); in src/openrag/connectors/git.py raise it for a missing root, `FileNotFoundError` (git missing) and a non-zero `git ls-files` exit (git's first stderr line in the reason) (research R3). T007 passes
+- [X] T012 [US3] In src/openrag/api/app.py map `SourceUnavailable` to 409 in the sync endpoint (cursor only stored on success, as today); in src/openrag/cli.py turn it into exit 1 with the message. T008–T010 pass; run `make lint typecheck test` and `make test-integration`
 
 ---
 
