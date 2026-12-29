@@ -22,7 +22,7 @@ choices are in [`docs/adr/`](adr/README.md).
 | 1 | [F1.1 Core model and connector SDK](#f11-core-model-and-connector-sdk) | ✅ | — | — | — |
 | 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | ~~[#17](https://github.com/iimranahmed/OpenRAG/issues/17)~~ ✅, [#20](https://github.com/iimranahmed/OpenRAG/issues/20), [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P1, P1 | S, M |
 | 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | [#5](https://github.com/iimranahmed/OpenRAG/issues/5), [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
-| 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), [#22](https://github.com/iimranahmed/OpenRAG/issues/22) | P2 | M, M, S |
+| 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), ~~[#22](https://github.com/iimranahmed/OpenRAG/issues/22)~~ ✅ | P2 | M, M |
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | 🧱 | [#3](https://github.com/iimranahmed/OpenRAG/issues/3) | P0 | L |
 | 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | [#13](https://github.com/iimranahmed/OpenRAG/issues/13), [#21](https://github.com/iimranahmed/OpenRAG/issues/21) | P2 | XS, XS |
 | 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🧱 | [#4](https://github.com/iimranahmed/OpenRAG/issues/4) | P0 | L |
@@ -127,7 +127,7 @@ nothing should be exposed beyond a developer machine without it.
 | In-memory stores for tests and local runs | ✅ | |
 | Reranking (cross-encoder or API) | 🧱 protocol only | #10 |
 | Keyword search performance on large tables | ⬜ | #15 |
-| Detect an embedding model change (only the size is checked) | ⬜ | #22 |
+| Detect an embedding model change, not just a size change | ✅ | #22 (spec 005) |
 
 ### F1.5 Answer generation with citations
 🧱 Stub: `POST /v1/query` returns 501; `generation/` is empty; `LLM` protocol, `Answer`
