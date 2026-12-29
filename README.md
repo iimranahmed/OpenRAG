@@ -447,6 +447,20 @@ sources:
 Details: [the `access` contract](specs/001-connector-acl/contracts/source-access-config.md)
 and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
 
+### Configuration mistakes are reported, not ignored
+
+- **Source names must be unique.** Two sources with the same `name` stop OpenRAG from
+  starting, naming the duplicates.
+- **A config file you point to must exist.** If `OPENRAG_CONFIG` (or `--config`) names a
+  file that isn't there, OpenRAG refuses to start and shows the path. Without it, a
+  missing `./openrag.yaml` simply means built-in defaults.
+- **Syncing a source whose folder or repository is missing** (or isn't a folder, can't be
+  read, or isn't a Git repository) fails with **409** and a message such as
+  `Source 'docs': /app/docs does not exist`; nothing already indexed changes. An existing
+  but empty folder syncs fine with 0 documents.
+
+Details: [the error contract](specs/004-fail-loud-config/contracts/errors.md).
+
 #### Upgrading from a version without `access`
 
 1. Add `access:` to every `files` and `git` source in your `openrag.yaml` (use
