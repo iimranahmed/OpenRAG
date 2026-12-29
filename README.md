@@ -452,6 +452,17 @@ sources:
 Details: [the `access` contract](specs/001-connector-acl/contracts/source-access-config.md)
 and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
 
+#### Upgrading from a version without `access`
+
+1. Add `access:` to every `files` and `git` source in your `openrag.yaml` (use
+   `{public: true}` to keep today's behaviour for a source). Without it the new version
+   will not start.
+2. Sync every source right after upgrading
+   (`curl -X POST localhost:8000/v1/sources/<name>/sync`). Content indexed by the old
+   version keeps its old, public access until its source is synced again.
+3. The `cursor` shown by `GET /v1/sources` now ends in `|access=<fingerprint>`; treat it
+   as opaque.
+
 ### Configuration mistakes are reported, not ignored
 
 - **Source names must be unique.** Two sources with the same `name` stop OpenRAG from
@@ -466,7 +477,6 @@ and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
 
 Details: [the error contract](specs/004-fail-loud-config/contracts/errors.md).
 
-
 ### Skipped files
 
 Files and git sources index text files. A file is **skipped** instead of failing the
@@ -475,7 +485,9 @@ sync when:
 - its content is **binary** (contains a NUL byte: images, archives, compiled files, and
   also UTF-16 text and PDF/Office files until parsers exist,
   [#9](https://github.com/iimranahmed/OpenRAG/issues/9)), judged by content, not name;
-- it is **unreadable** (no permission, deleted mid-sync); it's retried on the next sync.
+- it is **unreadable** (no permission, a folder that can't be entered, deleted mid-sync).
+  It is checked again on every later sync until it can be read, even if nothing about the
+  file changed (fixing permissions doesn't change a file's date).
 
 Every skip is reported. The sync result has `skipped_count` and a `skipped` list
 (first 50, each with `path` and `reason`), and the API log has one line per file:
@@ -490,17 +502,6 @@ operator action (it will be limited to operators once real authentication lands,
 [#4](https://github.com/iimranahmed/OpenRAG/issues/4)). Details:
 [the sync result contract](specs/002-skip-binary-files/contracts/sync-result.md) and
 [ADR 0009](docs/adr/0009-connectors-skip-and-report.md).
-
-#### Upgrading from a version without `access`
-
-1. Add `access:` to every `files` and `git` source in your `openrag.yaml` (use
-   `{public: true}` to keep today's behaviour for a source). Without it the new version
-   will not start.
-2. Sync every source right after upgrading
-   (`curl -X POST localhost:8000/v1/sources/<name>/sync`). Content indexed by the old
-   version keeps its old, public access until its source is synced again.
-3. The `cursor` shown by `GET /v1/sources` now ends in `|access=<fingerprint>`; treat it
-   as opaque.
 
 ---
 

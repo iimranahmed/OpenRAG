@@ -5,6 +5,7 @@ TODO: commits, blame, and PR/review comments via the GitHub/GitLab APIs.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -29,18 +30,19 @@ class GitConnector(FilesConnector):
                 ["git", "-C", str(self.root), "ls-files", "-z"],
                 check=True,
                 capture_output=True,
-                text=True,
             ).stdout
         except FileNotFoundError:
             raise SourceUnavailable(
                 self.name, self.root, "can't be synced: Git is required but not installed"
             ) from None
         except subprocess.CalledProcessError as exc:  # spec 004 FR-005
-            detail = (exc.stderr or "").strip().splitlines()
+            detail = os.fsdecode(exc.stderr or b"").strip().splitlines()
             raise SourceUnavailable(
                 self.name,
                 self.root,
                 f"is not a Git repository ({detail[0] if detail else f'exit {exc.returncode}'})",
             ) from None
-        tracked = {self.root / p for p in out.split("\0") if p}
+        # Bytes, decoded like file system names, so a name that isn't valid UTF-8 can't
+        # fail the whole sync (spec 002 FR-004); fetch() reports it instead.
+        tracked = {self.root / os.fsdecode(p) for p in out.split(b"\0") if p}
         return [p for p in super()._paths() if p in tracked]

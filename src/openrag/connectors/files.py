@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import mimetypes
 import os
@@ -19,6 +21,9 @@ log = logging.getLogger(__name__)
 
 DEFAULT_INCLUDE = ["**/*.md", "**/*.txt", "**/*.rst"]
 _ACCESS_TAG = "|access="
+_RETRY_TAG = "|retry="
+_MAX_RETRY = 1000  # paths remembered for retry in the cursor
+_CHUNK = 1 << 20  # read files in 1 MB chunks so a large binary is dropped early
 
 
 @register(SourceType.FILES)
@@ -47,14 +52,42 @@ class FilesConnector:
         if not os.access(self.root, os.R_OK | os.X_OK):
             raise SourceUnavailable(self.name, self.root, "cannot be read")
 
+    def _rel(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
     def _paths(self) -> list[Path]:
+        """Matching files. Paths or folders that can't be read are reported as
+        ``unreadable`` instead of failing the sync (spec 002 FR-003/FR-004)."""
         seen: set[Path] = set()
         try:
             for pattern in self.include:
-                seen.update(p for p in self.root.glob(pattern) if p.is_file())
-        except PermissionError:
+                for p in self.root.glob(pattern):
+                    try:
+                        if p.is_file():
+                            seen.add(p)
+                    except OSError as exc:  # e.g. inside a folder that can be listed, not entered
+                        self._skip(self._rel(p), "unreadable", f": {exc.strerror or exc}")
+        except PermissionError:  # the root itself (spec 004)
             raise SourceUnavailable(self.name, self.root, "cannot be read") from None
+
+        # Folders that can't be listed at all are silently skipped by glob(): find them.
+        def report(err: OSError) -> None:
+            if err.filename and Path(err.filename) != self.root:
+                self._skip(self._rel(Path(err.filename)) + "/", "unreadable", f": {err.strerror}")
+
+        for _ in os.walk(self.root, onerror=report):
+            pass
         return sorted(seen)
+
+    def _retry_paths(self, since: str | None) -> set[str]:
+        """Paths the previous sync couldn't read; checked again whatever their mtime."""
+        if not since or _RETRY_TAG not in since or self._since_timestamp(since) == 0.0:
+            return set()
+        try:
+            raw = base64.urlsafe_b64decode(since.rsplit(_RETRY_TAG, 1)[1].encode())
+            return set(json.loads(raw))
+        except (ValueError, TypeError):
+            return set()
 
     def _since_timestamp(self, since: str | None) -> float:
         """Timestamp to sync from, or 0.0 (everything) if access changed since `since`.
@@ -66,7 +99,8 @@ class FilesConnector:
         """
         if not since:
             return 0.0
-        mtime, tag, fingerprint = since.partition(_ACCESS_TAG)
+        mtime, tag, rest = since.partition(_ACCESS_TAG)
+        fingerprint = rest.split(_RETRY_TAG, 1)[0]
         if not tag or fingerprint != self.access.fingerprint():
             return 0.0
         return float(mtime)
@@ -75,28 +109,43 @@ class FilesConnector:
         self._skipped.append(SkippedFile(path=rel, reason=reason))
         log.warning("source %s: skipped %s (%s)%s", self.name, rel, reason, detail)
 
+    def _read_text_bytes(self, path: Path) -> bytes | None:
+        """The file's bytes, or None if it is binary (a NUL byte anywhere; spec 002 R1).
+        Read in chunks so a large binary is dropped at its first NUL."""
+        parts: list[bytes] = []
+        with path.open("rb") as f:
+            while chunk := f.read(_CHUNK):
+                if b"\x00" in chunk:
+                    return None
+                parts.append(chunk)
+        return b"".join(parts)
+
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
         self._check_root()  # before yielding anything: a failed sync writes nothing
         since_ts = self._since_timestamp(since)
+        retry = self._retry_paths(since)
+        retry_dirs = tuple(p for p in retry if p.endswith("/"))
         latest = since_ts
         self._skipped = []
         for path in self._paths():
-            rel = path.relative_to(self.root).as_posix()
+            rel = self._rel(path)
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:  # name isn't valid UTF-8: can't be stored or shown
+                shown = rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+                self._skip(shown, "unreadable", ": file name is not valid UTF-8")
+                continue
             # One bad file never fails the sync (spec 002 FR-003/FR-004, research R3).
-            # An unreadable file doesn't advance the cursor, so it's retried next time:
-            # fixing its permissions doesn't change its mtime (research R4).
             try:
                 mtime = path.stat().st_mtime
-                if mtime <= since_ts:
+                if mtime <= since_ts and rel not in retry and not rel.startswith(retry_dirs):
                     continue
-                data = path.read_bytes()
+                data = self._read_text_bytes(path)
             except OSError as exc:
                 self._skip(rel, "unreadable", f": {exc.strerror or exc}")
                 continue
             latest = max(latest, mtime)
-            # Binary content (spec 002, research R1): a NUL byte anywhere. This also
-            # guarantees no NUL reaches the store, which Postgres rejects.
-            if b"\x00" in data:
+            if data is None:  # binary; also guarantees no NUL reaches the store
                 self._skip(rel, "binary")
                 continue
             yield Document(
@@ -111,7 +160,21 @@ class FilesConnector:
                 acl=self.acl.model_copy(deep=True),
                 updated_at=datetime.fromtimestamp(mtime, UTC),
             )
-        self._cursor = f"{latest}{_ACCESS_TAG}{self.access.fingerprint()}"
+        cursor = f"{latest}{_ACCESS_TAG}{self.access.fingerprint()}"
+        # Unreadable paths are remembered in the cursor and checked again next time,
+        # whatever their mtime: fixing permissions doesn't change it (spec 002 R4).
+        unreadable = sorted({s.path for s in self._skipped if s.reason == "unreadable"})
+        if unreadable:
+            if len(unreadable) > _MAX_RETRY:
+                log.warning(
+                    "source %s: %d unreadable paths; only the first %d are retried",
+                    self.name,
+                    len(unreadable),
+                    _MAX_RETRY,
+                )
+            encoded = base64.urlsafe_b64encode(json.dumps(unreadable[:_MAX_RETRY]).encode())
+            cursor += _RETRY_TAG + encoded.decode()
+        self._cursor = cursor
 
     def cursor(self) -> str | None:
         return self._cursor

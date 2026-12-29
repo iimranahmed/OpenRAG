@@ -26,7 +26,8 @@ whole sources unindexable.
 - For files and git sources: content containing a NUL byte is `binary` (judged by
   content, not name, which also guarantees no NUL is ever stored); any per-file
   `OSError` is `unreadable`. A binary file advances the sync cursor (it isn't
-  re-reported until it changes); an unreadable one doesn't (it's retried next sync).
+  re-reported until it changes); unreadable paths (files, or folders that can't be listed
+  or entered) are remembered in the cursor and checked again on every sync until readable.
 
 ## Consequences
 

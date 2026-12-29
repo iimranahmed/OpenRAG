@@ -19,7 +19,8 @@ Additive change: existing fields are unchanged.
 ```
 
 - `skipped` lists at most 50 entries; `skipped_count` is always the full total.
-- `reason` is `binary` or `unreadable`.
+- `reason` is `binary` or `unreadable`. A folder that can't be listed or entered is
+  reported once, with a trailing `/` (e.g. `{"path": "private/", "reason": "unreadable"}`).
 - A sync with nothing skipped returns `"skipped_count": 0, "skipped": []`.
 - Skipped files never cause an error status; the endpoint fails only for whole-source
   problems (unknown source → 404; connector not implemented → 501; a git source whose
