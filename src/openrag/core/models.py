@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -103,3 +104,8 @@ class SkippedFile(BaseModel):
 
     path: str  # relative to the source root, "/"-separated
     reason: Literal["binary", "unreadable"]
+
+
+def in_sources(chunk: Chunk, sources: Sequence[str] | None) -> bool:
+    """True if there is no source filter, or the chunk's document id is '<source>:...'."""
+    return not sources or any(chunk.document_id.startswith(f"{s}:") for s in sources)

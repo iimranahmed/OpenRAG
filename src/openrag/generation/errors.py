@@ -23,5 +23,9 @@ class LLMUnavailable(GenerationError):
         self.status = 503 if busy else 502
 
 
+class LLMIncomplete(GenerationError):
+    """The model stopped before finishing (length limit) or returned nothing (502)."""
+
+
 class LLMRefused(GenerationError):
     """The model declined to answer (after any fallbacks)."""

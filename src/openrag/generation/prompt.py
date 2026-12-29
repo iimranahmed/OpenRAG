@@ -86,10 +86,18 @@ def _quote(text: str) -> str:
     return text.replace("</passage", "<\\/passage").replace("</document", "<\\/document")
 
 
+def _attr(value: str) -> str:
+    """One line, escaped for use inside a tag attribute (review of #31)."""
+    flat = " ".join(value.split())
+    return (
+        flat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    )
+
+
 def build_user_message(question: str, documents: Sequence[DocumentBlock]) -> str:
     parts = ["<documents>"]
     for d in documents:
-        title = d.title.replace('"', "'")
+        title = _attr(d.title)
         parts.append(f'<document index="{d.number}" title="{title}">')
         parts.extend(f"<passage>{_quote(p)}</passage>" for p in d.passages)
         parts.append("</document>")

@@ -10,10 +10,19 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from openrag.core.config import LLMConfig
-from openrag.generation.errors import LLMNotConfigured, LLMRefused, LLMTimeout, LLMUnavailable
+from openrag.generation.errors import (
+    LLMIncomplete,
+    LLMNotConfigured,
+    LLMRefused,
+    LLMTimeout,
+    LLMUnavailable,
+)
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
@@ -43,9 +52,9 @@ class AnthropicLLM:
         return self._client
 
     async def complete(self, system: str, prompt: str) -> str:
+        client = self._get_client()  # first: raises "not configured" if the SDK is missing
         import anthropic
 
-        client = self._get_client()
         kwargs: dict[str, Any] = {
             "model": self.config.model,
             "max_tokens": self.config.max_tokens,
@@ -62,29 +71,47 @@ class AnthropicLLM:
             if "authentication" in str(exc).lower():
                 raise LLMNotConfigured(_NOT_CONFIGURED) from None
             raise
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+            log.warning("Anthropic rejected the credentials: %s %s", exc.status_code, exc.message)
             raise LLMNotConfigured(
                 "Language model not configured: the Anthropic credentials were rejected"
-            ) from None
-        except anthropic.RateLimitError:
+            ) from exc
+        except anthropic.RateLimitError as exc:
+            log.warning("Anthropic rate limit: %s", exc.message)
             raise LLMUnavailable(
                 "The language model provider is busy; try again", busy=True
-            ) from None
-        except anthropic.APITimeoutError:  # before APIConnectionError, its base class
-            raise LLMTimeout("The language model did not respond in time") from None
-        except anthropic.APIConnectionError:
-            raise LLMUnavailable("The language model provider could not be reached") from None
+            ) from exc
+        except anthropic.APITimeoutError as exc:  # before APIConnectionError, its base class
+            log.warning("Anthropic request timed out after %ss", self.config.timeout_seconds)
+            raise LLMTimeout("The language model did not respond in time") from exc
+        except anthropic.APIConnectionError as exc:
+            log.warning("Anthropic unreachable: %s", exc)
+            raise LLMUnavailable("The language model provider could not be reached") from exc
         except anthropic.APIStatusError as exc:
+            log.warning("Anthropic error %s: %s", exc.status_code, exc.message)
             busy = exc.status_code in _BUSY_STATUSES
             raise LLMUnavailable(
                 "The language model provider is busy; try again"
                 if busy
                 else "The language model provider failed; try again",
                 busy=busy,
-            ) from None
+            ) from exc
         if response.stop_reason == "refusal":
             raise LLMRefused("The language model declined to answer this question.")
-        return "".join(block.text for block in response.content if block.type == "text")
+        text = "".join(block.text for block in response.content if block.type == "text")
+        if response.stop_reason == "max_tokens" or not text.strip():
+            # Never present a cut-off or empty reply as an answer (review of #31).
+            log.warning(
+                "Anthropic reply incomplete: stop_reason=%s, %d characters",
+                response.stop_reason,
+                len(text),
+            )
+            raise LLMIncomplete(
+                "The answer was cut off before it finished; raise llm.max_tokens and retry"
+                if response.stop_reason == "max_tokens"
+                else "The language model returned an empty answer; try again"
+            )
+        return text
 
     async def close(self) -> None:
         close = getattr(self._client, "close", None)

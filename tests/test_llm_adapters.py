@@ -161,7 +161,11 @@ async def test_openai_compatible_without_key_sends_no_auth(monkeypatch: pytest.M
         seen["auth"] = request.headers.get("authorization")
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
-    await openai_llm(handler, monkeypatch, key=None).complete("s", "p")
+    # A keyless local server (Ollama, vLLM) is configured with api_key_env: "".
+    cfg = LLMConfig(
+        provider="openai", model="llama3.1", base_url="http://llm.local/v1", api_key_env=""
+    )
+    await OpenAICompatibleLLM(cfg, transport=httpx.MockTransport(handler)).complete("s", "p")
     assert seen["auth"] is None
 
 
@@ -200,3 +204,97 @@ async def test_openai_compatible_timeout_and_connection(monkeypatch: pytest.Monk
 def test_factory_picks_the_configured_provider(no_llm_credentials: None) -> None:
     assert isinstance(build_llm(LLMConfig()), AnthropicLLM)
     assert isinstance(build_llm(LLMConfig(provider="openai", model="m")), OpenAICompatibleLLM)
+
+
+# --- Review of #31
+
+
+async def test_anthropic_cut_off_or_empty_reply_is_incomplete() -> None:
+    from openrag.generation.errors import LLMIncomplete
+
+    for msg in (message("Half a sent", stop="max_tokens"), message("", stop="end_turn")):
+        llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(msg)))
+        with pytest.raises(LLMIncomplete):
+            await llm.complete("s", "p")
+
+
+async def test_anthropic_without_the_sdk_is_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # import anthropic -> ImportError
+    with pytest.raises(LLMNotConfigured, match="openrag\\[anthropic\\]"):
+        await AnthropicLLM(LLMConfig()).complete("s", "p")
+
+
+async def test_anthropic_errors_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="openrag.generation")
+    err = anthropic.NotFoundError("model: claude-typo not found", response=resp(404), body=None)
+    with pytest.raises(LLMUnavailable):
+        await AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(error=err))).complete(
+            "s", "p"
+        )
+    assert any("404" in r.getMessage() and "claude-typo" in r.getMessage() for r in caplog.records)
+
+
+async def test_openai_cut_off_or_empty_reply_is_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openrag.generation.errors import LLMIncomplete
+
+    for choice in (
+        {"message": {"content": "Half"}, "finish_reason": "length"},
+        {"message": {"content": ""}, "finish_reason": "stop"},
+    ):
+        llm = openai_llm(
+            lambda r, c=choice: httpx.Response(200, json={"choices": [c]}), monkeypatch
+        )
+        with pytest.raises(LLMIncomplete):
+            await llm.complete("s", "p")
+
+
+async def test_openai_missing_key_is_caught_before_sending(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        sent.append(r)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
+
+    llm = openai_llm(handler, monkeypatch, key=None)  # api_key_env=OPENAI_API_KEY, unset
+    with pytest.raises(LLMNotConfigured, match="OPENAI_API_KEY"):
+        await llm.complete("s", "p")
+    assert sent == []  # passages never left the machine
+
+
+async def test_openai_token_parameter_and_temperature_are_configurable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    cfg = LLMConfig(
+        provider="openai",
+        model="o-model",
+        token_param="max_completion_tokens",
+        send_temperature=False,
+    )
+    await OpenAICompatibleLLM(cfg, transport=httpx.MockTransport(handler)).complete("s", "p")
+    assert seen["max_completion_tokens"] == 4096
+    assert "max_tokens" not in seen and "temperature" not in seen
+
+
+async def test_openai_errors_are_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="openrag.generation")
+    llm = openai_llm(
+        lambda r: httpx.Response(404, json={"error": "model llama9 not found"}), monkeypatch
+    )
+    with pytest.raises(LLMUnavailable):
+        await llm.complete("s", "p")
+    assert any("404" in r.getMessage() and "llama9" in r.getMessage() for r in caplog.records)

@@ -277,3 +277,33 @@ def test_streaming_is_rejected_for_now(docs_dir: Path) -> None:
         assert "not supported yet" in r.json()["detail"] and "#30" in r.json()["detail"]
         assert llm.calls == []
         assert c.post("/v1/query", json={"question": q}).status_code == 200
+
+
+def test_incomplete_answer_is_an_error_not_a_200(docs_dir: Path) -> None:
+    from conftest import FakeLLM
+
+    from openrag.generation.errors import LLMIncomplete
+
+    err = LLMIncomplete("The answer was cut off; raise llm.max_tokens")
+    with query_app(docs_dir, FakeLLM(error=err)) as c:
+        c.post("/v1/sources/docs/sync")
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == 502 and r.json() == {"detail": str(err)}
+
+
+def test_query_without_the_anthropic_sdk_is_503(
+    docs_dir: Path, no_llm_credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "anthropic", None)
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(docs_dir)},
+        access=AccessConfig(public=True),
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        c.post("/v1/sources/docs/sync")
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == 503 and "openrag[anthropic]" in r.json()["detail"]

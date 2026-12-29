@@ -567,7 +567,7 @@ curl -X POST http://localhost:8000/v1/query \
 | 200 | An answer, or "I couldn't find an answer to that in the sources available to you." with no citations |
 | 400 | `"stream": true` (not supported yet, [#30](https://github.com/iimranahmed/OpenRAG/issues/30)), or an unknown name in `sources` |
 | 422 | Empty or over-long question (max 2,000 characters), or the model declined to answer |
-| 502 / 503 / 504 | The model provider failed / isn't configured or is busy / timed out (never a partial answer) |
+| 502 / 503 / 504 | The model provider failed or cut the answer off / isn't configured or is busy / timed out (never a partial answer) |
 
 Citation titles and links come from metadata written at sync time: after upgrading, sync
 your sources again to get links. Details: [the `/v1/query` contract](specs/003-answer-generation/contracts/query-api.md)

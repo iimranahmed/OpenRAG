@@ -984,3 +984,27 @@ def test_query_end_to_end_on_pgvector_respects_permissions(two_sources) -> None:
     finally:
         with connect(PG_URL, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def test_search_filters_by_source_in_the_query(store) -> None:  # type: ignore[no-untyped-def]
+    """Review of #31: a small source isn't crowded out by a big one when filtering."""
+    big = [
+        chunk(
+            f"big:n{i}#0",
+            f"big:n{i}",
+            f"ledger reconciliation quarterly report {i}",
+            ACL(public=True),
+        )
+        for i in range(80)
+    ]
+    small = [
+        chunk("small:a#0", "small:a", "ledger reconciliation by the vault team", ACL(public=True))
+    ]
+    await store.upsert(big + small)
+    anyone = Principal(user_id="x")
+    for searcher in (store, store.keyword_searcher()):
+        hits = await searcher.search(
+            "ledger reconciliation quarterly report", anyone, 5, sources=["small"]
+        )
+        assert [h.chunk.id for h in hits] == ["small:a#0"]
+        assert len(await searcher.search("ledger reconciliation", anyone, 5, sources=None)) == 5

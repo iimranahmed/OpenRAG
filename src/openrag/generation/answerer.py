@@ -14,12 +14,17 @@ from openrag.generation.prompt import (
     SYSTEM_PROMPT,
     build_user_message,
     group_passages,
-    source_name_of,
 )
 
 
 class Retriever(Protocol):
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]: ...
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]: ...
 
 
 class Answerer:
@@ -58,10 +63,9 @@ class Answerer:
         started = time.perf_counter()
         # Retrieval runs as the caller, so only passages they may see come back (ADR 0002);
         # nothing else is ever put in the prompt (spec 003 FR-003).
-        hits = await self.retriever.search(question, principal, self.candidates)
-        if sources:
-            wanted = set(sources)
-            hits = [h for h in hits if source_name_of(h) in wanted]  # FR-004, research R6
+        # The source filter runs in the store query too (review of #31), so a small source
+        # isn't crowded out of the candidates by a big one.
+        hits = await self.retriever.search(question, principal, self.candidates, sources)
         documents = group_passages(self._select(hits), self.source_types)
         if not documents:  # nothing the caller may see: say so, don't ask the model (FR-007)
             return Answer(

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from openrag.core.interfaces import Embedder
-from openrag.core.models import Chunk, Principal, ScoredChunk
+from openrag.core.models import Chunk, Principal, ScoredChunk, in_sources
 
 
 class InMemoryVectorStore:
@@ -24,7 +24,13 @@ class InMemoryVectorStore:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
             del self._chunks[cid]
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]:
         [q] = await self.embedder.embed([query])
         results = [
             ScoredChunk(
@@ -33,7 +39,7 @@ class InMemoryVectorStore:
                 retriever="vector",
             )
             for c in self._chunks.values()
-            if c.acl.allows(principal)
+            if c.acl.allows(principal) and in_sources(c, sources)
         ]
         results.sort(key=lambda r: r.score, reverse=True)
         return results[:top_k]

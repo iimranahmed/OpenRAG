@@ -98,6 +98,11 @@ _TSQUERY_LEXEME = (
 _ACL_CLAUSE = """(acl_public
        OR %(user)s = ANY (acl_users)
        OR acl_groups && %(groups)s::text[])"""
+# Optional source filter, in the query like permissions (review of #31): document ids are
+# "<source>:<path>". With no filter, %(sources)s is NULL and the clause is true.
+_SOURCE_CLAUSE = """(%(sources)s::text[] IS NULL
+       OR EXISTS (SELECT 1 FROM unnest(%(sources)s::text[]) AS s
+                  WHERE starts_with(document_id, s || ':')))"""
 
 _COLUMNS = """id, document_id, position, parent_id, content, metadata, entities,
        acl_public, acl_users, acl_groups"""
@@ -408,18 +413,28 @@ class PgVectorStore:
         async with self.pool.connection() as conn:
             await conn.execute(query, (document_id,))
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]:
         """Vector (cosine) search."""
         [q] = await self.embedder.embed([query])
         stmt = sql.SQL(
             "SELECT " + _COLUMNS + ", 1 - (embedding <=> %(q)s) AS score "
-            "FROM {table} WHERE " + _ACL_CLAUSE + " "
+            "FROM {table} WHERE " + _ACL_CLAUSE + " AND " + _SOURCE_CLAUSE + " "
             "ORDER BY embedding <=> %(q)s LIMIT %(k)s"
         ).format(table=sql.Identifier(self.table))
-        return await self._fetch(stmt, {"q": _vector(q)}, principal, top_k, "pgvector")
+        return await self._fetch(stmt, {"q": _vector(q)}, principal, top_k, "pgvector", sources)
 
     async def search_keyword(
-        self, query: str, principal: Principal, top_k: int
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
     ) -> list[ScoredChunk]:
         """Full-text search. Any query word may match (OR), so natural-language questions
         work; chunks matching more words, or matching in their heading, rank higher."""
@@ -442,12 +457,14 @@ class PgVectorStore:
             FROM {table}, q
             WHERE q.tsq IS NOT NULL AND tsv @@ q.tsq AND """
             + _ACL_CLAUSE
+            + " AND "
+            + _SOURCE_CLAUSE
             + """
             ORDER BY score DESC, id
             LIMIT %(k)s
             """
         ).format(table=sql.Identifier(self.table), cfg=sql.Literal(self.text_search_config))
-        return await self._fetch(stmt, {"text": query}, principal, top_k, "pg_fts")
+        return await self._fetch(stmt, {"text": query}, principal, top_k, "pg_fts", sources)
 
     def keyword_searcher(self) -> PgKeywordSearcher:
         """A searcher that runs ``search_keyword``, for use in a HybridRetriever."""
@@ -460,9 +477,11 @@ class PgVectorStore:
         principal: Principal,
         top_k: int,
         retriever: str,
+        sources: Sequence[str] | None = None,
     ) -> list[ScoredChunk]:
         params = {
             **params,
+            "sources": list(sources) if sources else None,
             "user": principal.user_id,
             "groups": sorted(principal.groups),
             "k": top_k,
@@ -500,8 +519,14 @@ class PgKeywordSearcher:
     def __init__(self, store: PgVectorStore) -> None:
         self.store = store
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]:
-        return await self.store.search_keyword(query, principal, top_k)
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]:
+        return await self.store.search_keyword(query, principal, top_k, sources)
 
 
 def _vector(values: Sequence[float]) -> Any:

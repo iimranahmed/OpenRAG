@@ -43,7 +43,16 @@ class Embedder(Protocol):
 class Searcher(Protocol):
     """Anything that returns ranked, permission-filtered chunks for a query."""
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]: ...
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]:
+        """``sources`` limits results to those source names, in the store's query like
+        permissions, so a small source isn't crowded out by a big one."""
+        ...
 
 
 class ChunkStore(Searcher, Protocol):
@@ -53,7 +62,13 @@ class ChunkStore(Searcher, Protocol):
 
     async def delete_document(self, document_id: str) -> None: ...
 
-    async def search(self, query: str, principal: Principal, top_k: int) -> list[ScoredChunk]: ...
+    async def search(
+        self,
+        query: str,
+        principal: Principal,
+        top_k: int,
+        sources: Sequence[str] | None = None,
+    ) -> list[ScoredChunk]: ...
 
 
 class Reranker(Protocol):

@@ -14,6 +14,8 @@ llm:
   # model: llama3.1
   # base_url: http://localhost:11434/v1
   # api_key_env: ""              # env var holding the key; "" for keyless local servers
+  # token_param: max_tokens       # newer OpenAI reasoning models: max_completion_tokens
+  # send_temperature: true        # false for models that reject temperature
 
 generation:
   max_passages: 8                # retrieved passages sent to the model, most relevant first
