@@ -88,7 +88,7 @@ def search(
     try:
         asyncio.run(run())
     except SourceUnavailable as exc:  # spec 004: a message, not a traceback
-        _fail(str(exc))
+        _fail(f"Folder {exc.path} {exc.reason}")  # the ad-hoc source has no real name
 
 
 if __name__ == "__main__":
