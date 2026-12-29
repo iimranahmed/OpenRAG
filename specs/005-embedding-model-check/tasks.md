@@ -22,21 +22,21 @@ description: "Task list for 005-embedding-model-check (issue #22)"
 
 ### Tests (write first) ⚠️
 
-- [ ] T004 [P] [US1] Integration tests in tests/test_pgvector.py: a new table's `embedding` column comment is `openrag:embedder=<identity>`; reopening with the same embedder starts with no warning; reopening with a different model of the same size (a test embedder with identity `openai/other`) raises `SchemaMismatchError` naming both identities and the rebuild hint; a provider change with the same model name raises too; size and model both changed → one error naming both (FR-001..FR-004; `data-model.md` Index model record)
+- [X] T004 [P] [US1] Integration tests in tests/test_pgvector.py: a new table's `embedding` column comment is `openrag:embedder=<identity>`; reopening with the same embedder starts with no warning; reopening with a different model of the same size (a test embedder with identity `openai/other`) raises `SchemaMismatchError` naming both identities and the rebuild hint; a provider change with the same model name raises too; size and model both changed → one error naming both (FR-001..FR-004; `data-model.md` Index model record)
 
 ### Implementation
 
-- [ ] T005 [US1] In src/openrag/indexing/pgvector.py write `COMMENT ON COLUMN {table}.embedding IS 'openrag:embedder=<identity>'` in the table-creation transaction, and in `_check_existing_table` compare it with `embedder.identity` per research R3 (`data-model.md` Startup outcomes). T004 passes; run `make lint typecheck test` and `make test-integration`
+- [X] T005 [US1] In src/openrag/indexing/pgvector.py write `COMMENT ON COLUMN {table}.embedding IS 'openrag:embedder=<identity>'` in the table-creation transaction, and in `_check_existing_table` compare it with `embedder.identity` per research R3 (`data-model.md` Startup outcomes). T004 passes; run `make lint typecheck test` and `make test-integration`
 
 ## Phase 4: User Story 2 - Indexes built before this feature (P2)
 
 ### Tests (write first) ⚠️
 
-- [ ] T006 [P] [US2] Integration test in tests/test_pgvector.py: a table whose `embedding` column has no record (comment removed to simulate an older index) opens successfully, logs one warning naming the table and the rebuild steps, and still has no comment afterwards (FR-005)
+- [X] T006 [P] [US2] Integration test in tests/test_pgvector.py: a table whose `embedding` column has no record (comment removed to simulate an older index) opens successfully, logs one warning naming the table and the rebuild steps, and still has no comment afterwards (FR-005)
 
 ### Implementation
 
-- [ ] T007 [US2] In src/openrag/indexing/pgvector.py log the warning for a missing record and write nothing (research R3, clarified option B). T006 passes
+- [X] T007 [US2] In src/openrag/indexing/pgvector.py log the warning for a missing record and write nothing (research R3, clarified option B). T006 passes
 
 ## Phase 5: Polish
 

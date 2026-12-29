@@ -73,6 +73,7 @@ $fn$;
 CREATE TRIGGER {trg} BEFORE INSERT OR UPDATE ON {table}
     FOR EACH ROW EXECUTE FUNCTION {fn}();
 COMMENT ON COLUMN {table}.tsv IS {marker};
+COMMENT ON COLUMN {table}.embedding IS {model_marker};
 """
 
 # Heading breadcrumb weighted above body text, computed from the trigger's NEW row.
@@ -84,6 +85,9 @@ _TSV_EXPR = (
 # The text search config a table's tsv values are built with is recorded as a comment
 # on the column, so a later config change is detected instead of silently mixing stemmers.
 _CONFIG_MARKER = "openrag:text_search_config="
+# Which embedder built the vectors (spec 005, #22): checked on open so a model change of
+# the same size is caught instead of mixing incompatible vectors.
+_MODEL_MARKER = "openrag:embedder="
 
 # Quote one lexeme for tsquery input, where backslash and single quote are the escapes:
 # chr(39) is ' and chr(92) is \\. (quote_literal is wrong here: for text containing a
@@ -245,6 +249,7 @@ class PgVectorStore:
                             trg=sql.Identifier(f"{t}_tsv"),
                             expr=sql.SQL(_TSV_EXPR).format(cfg=sql.Literal(canonical)),
                             marker=sql.Literal(_CONFIG_MARKER + canonical),
+                            model_marker=sql.Literal(_MODEL_MARKER + self.embedder.identity),
                         )
                     )
                     return
@@ -259,11 +264,34 @@ class PgVectorStore:
         canonical: str,
     ) -> None:
         t = self.table
-        if "embedding" in columns and columns["embedding"][0] != dim:
-            raise SchemaMismatchError(
-                f"Table {t} stores {columns['embedding'][0]}-dimension embeddings but the "
-                f"configured embedder produces {dim}. {self._rebuild_hint()}"
-            )
+        if "embedding" in columns:
+            stored_dim, _, comment = columns["embedding"]
+            problems = []
+            if stored_dim != dim:
+                problems.append(
+                    f"stores {stored_dim}-dimension embeddings but the configured embedder "
+                    f"produces {dim}"
+                )
+            if comment and comment.startswith(_MODEL_MARKER):
+                built_with = comment.removeprefix(_MODEL_MARKER)
+                if built_with != self.embedder.identity:
+                    problems.append(
+                        f"was built with embedding model '{built_with}', but the configured "
+                        f"embedder is '{self.embedder.identity}'"
+                    )
+            elif not problems:
+                # Created before the model was recorded (spec 005, clarified B): don't
+                # write anything at startup; just say the check isn't possible yet.
+                log.warning(
+                    "Table %s was created before OpenRAG recorded the embedding model, so a "
+                    "model change can't be detected. Rebuild it (drop the table and sync "
+                    "again) to enable the check.",
+                    t,
+                )
+            if problems:
+                raise SchemaMismatchError(
+                    f"Table {t} {' and '.join(problems)}. {self._rebuild_hint()}"
+                )
 
         if self.keyword_search:
             if "tsv" not in columns:

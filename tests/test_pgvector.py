@@ -629,3 +629,114 @@ async def test_access_change_rewrites_acl_of_unchanged_rows(store, two_sources) 
     assert rows and all(r == (False, ["payments"]) for r in rows)
     hits = await store.search("ledger reconciliation", Principal(user_id="bob"), 10)
     assert hits == []
+
+
+# --- Spec 005 (#22): the embedding model is recorded and checked
+
+
+class _Named(HashEmbedder):
+    """Same vectors as HashEmbedder, but claims another model identity."""
+
+    def __init__(self, identity: str, dimensions: int = 64) -> None:
+        super().__init__(dimensions=dimensions)
+        self.identity = identity  # type: ignore[misc]
+
+
+@asynccontextmanager
+async def _table():  # type: ignore[no-untyped-def]
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    name = f"test_model_{uuid.uuid4().hex[:8]}"
+    try:
+        yield name
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(name)))
+
+
+async def _embedding_comment(table: str) -> str | None:
+    from psycopg import AsyncConnection
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL) as conn:
+        row = await (
+            await conn.execute(
+                "SELECT col_description(attrelid, attnum) FROM pg_attribute "
+                "WHERE attrelid = to_regclass(quote_ident(%s)) AND attname = 'embedding'",
+                (table,),
+            )
+        ).fetchone()
+    return row[0] if row else None
+
+
+async def _open(table: str, embedder) -> None:  # type: ignore[no-untyped-def]
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    s = PgVectorStore(PG_URL, embedder, table=table, max_pool_size=2)
+    await s.open()
+    await s.close()
+
+
+async def test_new_table_records_the_model_and_same_model_reopens(caplog) -> None:  # type: ignore[no-untyped-def]
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
+    async with _table() as t:
+        await _open(t, HashEmbedder(dimensions=64))
+        assert await _embedding_comment(t) == "openrag:embedder=hash"
+        await _open(t, HashEmbedder(dimensions=64))
+        assert not [r for r in caplog.records if t in r.getMessage()]
+
+
+@pytest.mark.parametrize(
+    ("built_with", "now"),
+    [("openai/model-a", "openai/model-b"), ("openai/same-name", "azure/same-name")],
+)
+async def test_changed_model_of_the_same_size_is_refused(built_with: str, now: str) -> None:
+    from openrag.indexing.pgvector import SchemaMismatchError
+
+    async with _table() as t:
+        await _open(t, _Named(built_with))
+        with pytest.raises(SchemaMismatchError) as exc:
+            await _open(t, _Named(now))
+        msg = str(exc.value)
+        assert built_with in msg and now in msg and "DROP TABLE" in msg
+
+
+async def test_size_and_model_changed_are_reported_together() -> None:
+    from openrag.indexing.pgvector import SchemaMismatchError
+
+    async with _table() as t:
+        await _open(t, _Named("openai/model-a", dimensions=64))
+        with pytest.raises(SchemaMismatchError) as exc:
+            await _open(t, _Named("openai/model-b", dimensions=32))
+        msg = str(exc.value)
+        assert "64" in msg and "32" in msg and "openai/model-a" in msg and "openai/model-b" in msg
+
+
+async def test_table_without_a_model_record_warns_and_is_left_alone(caplog) -> None:  # type: ignore[no-untyped-def]
+    """Spec 005 US2 (clarified B): older tables start, with a warning, unchanged."""
+    import logging
+
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
+    async with _table() as t:
+        await _open(t, HashEmbedder(dimensions=64))
+        async with await AsyncConnection.connect(
+            PG_URL, autocommit=True
+        ) as conn:  # simulate old table
+            await conn.execute(
+                sql.SQL("COMMENT ON COLUMN {}.embedding IS NULL").format(sql.Identifier(t))
+            )
+        await _open(t, _Named("openai/anything"))
+        warnings = [r.getMessage() for r in caplog.records if t in r.getMessage()]
+        assert (
+            len(warnings) == 1
+            and "can't be detected" in warnings[0]
+            and "sync again" in warnings[0]
+        )
+        assert await _embedding_comment(t) is None
