@@ -27,6 +27,9 @@ class InMemoryKeywordStore:
             self._chunks[c.id] = c
             self._tf[c.id] = Counter(tokenize(c.content))
 
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        return {c.document_id for c in self._chunks.values() if c.document_id.startswith(prefix)}
+
     async def delete_document(self, document_id: str) -> None:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
             del self._chunks[cid], self._tf[cid]

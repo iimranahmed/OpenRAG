@@ -151,6 +151,17 @@ class SourceConfig(BaseModel):
             )
             raise ValueError(f"Source '{name}': {details}") from None
 
+    @field_validator("name")
+    @classmethod
+    def _no_colon_in_name(cls, name: str) -> str:
+        """Document ids are ``<source name>:<path>``; a colon in the name would make one
+        source's ids a prefix of another's (``team`` vs ``team:hr``) — spec 010 review."""
+        if ":" in name:
+            raise ValueError(
+                f"source name '{name}' must not contain ':' (document ids are '<name>:<path>')"
+            )
+        return name
+
     @model_validator(mode="after")
     def _check_access(self) -> SourceConfig:
         """Fail closed: files/git sources must say who can see them (spec 001, ADR 0008)."""

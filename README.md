@@ -464,6 +464,15 @@ and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
 3. The `cursor` shown by `GET /v1/sources` now ends in `|access=<fingerprint>`; treat it
    as opaque.
 
+### Deleted files leave the index on the next sync
+
+A sync of a `files` or `git` source removes the chunks of documents that are no longer
+present at the source (deleted or renamed files), and reports how many in `deleted`:
+`{"source": "docs", "documents": 3, "chunks": 12, "cursor": "…", "deleted": 1}`.
+Deletions are scoped to the source being synced; a connector that cannot list its
+source (the Jira/Confluence/database stubs) never deletes anything, and a failed sync
+deletes nothing.
+
 ### Configuration mistakes are reported, not ignored
 
 - **Source names must be unique.** Two sources with the same `name` stop OpenRAG from

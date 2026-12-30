@@ -406,6 +406,21 @@ class PgVectorStore:
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.executemany(query, rows)
 
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        if prefix:
+            stmt = sql.SQL(
+                "SELECT DISTINCT document_id FROM {table} WHERE starts_with(document_id, %s)"
+            ).format(table=sql.Identifier(self.table))
+            params: tuple[object, ...] = (prefix,)
+        else:
+            stmt = sql.SQL("SELECT DISTINCT document_id FROM {table}").format(
+                table=sql.Identifier(self.table)
+            )
+            params = ()
+        async with self.pool.connection() as conn:
+            rows = await (await conn.execute(stmt, params)).fetchall()
+        return {r[0] for r in rows}
+
     async def delete_document(self, document_id: str) -> None:
         query = sql.SQL("DELETE FROM {table} WHERE document_id = %s").format(
             table=sql.Identifier(self.table)

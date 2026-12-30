@@ -10,10 +10,10 @@ from conftest import PUBLIC_TEXT, RESTRICTED_TEXT
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.core.config import AccessConfig, SourceConfig
-from openrag.core.models import ACL, Chunk, Principal, SourceType
+from openrag.core.models import ACL, Chunk, Principal, SkippedFile, SourceType
 from openrag.embeddings import HashEmbedder
 from openrag.indexing import InMemoryKeywordStore, InMemoryVectorStore
-from openrag.worker.pipeline import ingest
+from openrag.worker.pipeline import SyncResult, ingest
 
 
 def files_source(name: str, path: Path, **access: object) -> SourceConfig:
@@ -199,3 +199,81 @@ async def test_store_document_ids_prefix_filter() -> None:
         ]
     )
     assert await kw.document_ids(prefix="beta:") == {"beta:y"}
+
+
+# --- Review of #40: rename with a cursor, colon names, locked folders, vanishing root -----
+
+
+async def test_rename_with_a_cursor_keeps_the_content(tmp_path: Path) -> None:
+    """Review of #40, item 1: a rename keeps the mtime, so an incremental fetch skips the
+    new id; the pipeline must emit it or the content disappears."""
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "old.md").write_text("# Old\n\nrename me please")
+    store = InMemoryKeywordStore()
+    first = await ingest(
+        build_connector(files_source("docs", folder, public=True)), TextChunker(), [store]
+    )
+    (folder / "old.md").rename(folder / "new.md")
+    result = await ingest(
+        build_connector(files_source("docs", folder, public=True)),
+        TextChunker(),
+        [store],
+        since=first.cursor,  # the incremental sync, as the API does
+    )
+    assert result.documents == 1 and result.deleted == 1
+    assert await store.document_ids() == {"docs:new.md"}
+    hits = await store.search("rename me please", Principal(user_id="bob"), 5)
+    assert hits
+
+
+def test_source_name_with_a_colon_is_rejected() -> None:
+    """Review of #40, item 2: a colon in a source name makes one source's ids a prefix of
+    another's (team vs team:hr)."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="must not contain ':'"):
+        files_source("team:hr", Path("/tmp"), public=True)
+    assert files_source("team-hr", Path("/tmp"), public=True).name == "team-hr"
+
+
+async def test_unlistable_folder_does_not_count_as_deleted(tmp_path: Path) -> None:
+    """Review of #40, item 3: documents under a folder that could not be listed are not
+    treated as deleted (a permission problem is not a deletion)."""
+    folder = tmp_path / "docs"
+    (folder / "locked").mkdir(parents=True)
+    (folder / "ok.md").write_text("keep me")
+    (folder / "locked" / "secret.md").write_text("in the locked folder")
+    store = InMemoryKeywordStore()
+    await ingest(build_connector(files_source("docs", folder, public=True)), TextChunker(), [store])
+    assert await store.document_ids() == {"docs:ok.md", "docs:locked/secret.md"}
+
+    # Simulate the locked folder the way #29 reports it: a "locked/" skip entry.
+    conn = build_connector(files_source("docs", folder, public=True))
+    conn._skipped = [SkippedFile(path="locked/", reason="unreadable")]
+    conn.document_ids = lambda: {"docs:ok.md"}  # type: ignore[method-assign]
+
+    from openrag.worker.pipeline import _reconcile
+
+    result = SyncResult(source="docs")
+    await _reconcile(conn, TextChunker(), [store], result)
+    assert result.deleted == 0
+    assert "docs:locked/secret.md" in await store.document_ids()  # not deleted
+
+
+async def test_document_ids_on_a_vanished_folder_raises(tmp_path: Path) -> None:
+    """Review of #40, item 4: the root is checked before listing, so a folder that
+    vanished mid-sync cannot wipe the source."""
+    from openrag.connectors.errors import SourceUnavailable
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("alpha")
+    conn = build_connector(files_source("docs", folder, public=True))
+    conn._check_root()  # readable now
+    folder.rmdir() if not list(folder.iterdir()) else None
+    import shutil
+
+    shutil.rmtree(folder)
+    with pytest.raises(SourceUnavailable):
+        conn.document_ids()

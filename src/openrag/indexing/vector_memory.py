@@ -20,6 +20,9 @@ class InMemoryVectorStore:
         for c, v in zip(chunks, vectors, strict=True):
             self._chunks[c.id] = c.model_copy(update={"embedding": v})
 
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        return {c.document_id for c in self._chunks.values() if c.document_id.startswith(prefix)}
+
     async def delete_document(self, document_id: str) -> None:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
             del self._chunks[cid]

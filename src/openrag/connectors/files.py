@@ -163,6 +163,64 @@ class FilesConnector:
                 parts.append(chunk)
         return b"".join(parts)
 
+    def document_ids(self) -> set[str]:
+        """Ids of documents currently present at the source (spec 010, #6).
+
+        Uses the same path listing as fetch(); a file skipped as binary or unreadable
+        is still present, so it is not treated as deleted. Checks the root first: a
+        folder that vanished mid-sync must not look like every file was deleted
+        (review of #40).
+        """
+        self._check_root()
+        saved, self._skipped = self._skipped, []  # listing must not double-report skips
+        try:
+            return {f"{self.name}:{self._rel(path)}" for path in self._paths()}
+        finally:
+            self._skipped = saved
+
+    def unlisted_prefixes(self) -> list[str]:
+        """Relative folders that could not be listed this sync (spec 010 review).
+
+        Nothing under them is treated as deleted: a permission problem is not a
+        deletion. Filled by the path listing fetch() already did.
+        """
+        return [s.path for s in self._skipped if s.path.endswith("/")]
+
+    def _document(self, path: Path, mtime: float, data: bytes) -> Document:
+        rel = self._rel(path)
+        return Document(
+            id=f"{self.name}:{rel}",
+            source=self.source_type,
+            source_name=self.name,
+            title=rel,
+            content=data.decode("utf-8", errors="replace"),
+            url=path.as_uri(),
+            mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
+            metadata={"path": rel},
+            acl=self.acl.model_copy(deep=True),
+            updated_at=datetime.fromtimestamp(mtime, UTC),
+        )
+
+    def documents_for(self, ids: list[str]) -> list[Document]:
+        """Documents for ids that are present but not indexed yet (spec 010 review).
+
+        A rename keeps the file's mtime, so the incremental fetch skips it even though
+        its id is new; the pipeline asks for exactly those ids instead.
+        """
+        wanted = set(ids)
+        out: list[Document] = []
+        for path in self._paths():
+            if f"{self.name}:{self._rel(path)}" not in wanted:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+                data = self._read_text_bytes(path)
+            except OSError:
+                continue
+            if data is not None:
+                out.append(self._document(path, mtime, data))
+        return out
+
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
         self._check_root()  # before yielding anything: a failed sync writes nothing
         since_ts = self._since_timestamp(since)
@@ -190,18 +248,7 @@ class FilesConnector:
             if data is None:  # binary; also guarantees no NUL reaches the store
                 self._skip(rel, "binary")
                 continue
-            yield Document(
-                id=f"{self.name}:{rel}",
-                source=self.source_type,
-                source_name=self.name,
-                title=rel,
-                content=data.decode("utf-8", errors="replace"),
-                url=path.as_uri(),
-                mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
-                metadata={"path": rel},
-                acl=self.acl.model_copy(deep=True),
-                updated_at=datetime.fromtimestamp(mtime, UTC),
-            )
+            yield self._document(path, mtime, data)
         cursor = f"{latest}{_ACCESS_TAG}{self.access.fingerprint()}"
         # Unreadable paths are remembered in the cursor and checked again next time,
         # whatever their mtime: fixing permissions doesn't change it (spec 002 R4).

@@ -62,6 +62,10 @@ class ChunkStore(Searcher, Protocol):
 
     async def delete_document(self, document_id: str) -> None: ...
 
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        """Distinct document ids held, optionally only those starting with `prefix`."""
+        ...
+
     async def search(
         self,
         query: str,
