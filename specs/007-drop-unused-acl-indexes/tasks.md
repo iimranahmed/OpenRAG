@@ -65,7 +65,7 @@ missing retained index (e.g. HNSW) still warns.
 ## Phase 4: Polish
 
 - [X] T007 [P] docs/adr/0002-enforce-permissions-in-the-store-query.md: add a note that the two ACL GIN indexes are not created because the permission predicate is never index-driven in the current query shape (measured, #26); do not re-add them without measuring (FR-006, research R5). README rebuild note: mention the dropped indexes and how to drop them on an existing table (quickstart)
-- [ ] T008 Final gate: `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `make test`, `make test-integration` three times; commit the work, open the PR with `Closes #26`, request review
+- [X] T008 Final gate: `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `make test`, `make test-integration` three times; commit the work, open the PR with `Closes #26`, request review
 
 ---
 
