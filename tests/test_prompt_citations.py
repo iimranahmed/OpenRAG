@@ -162,3 +162,41 @@ def test_marker_lists_mixing_zero_with_valid_numbers() -> None:
     assert finalize("Use items[0] and m[0][0] here [1].", docs)[0] == (
         "Use items[0] and m[0][0] here [1]."
     )
+
+
+# --- Tushar's re-review of #31
+
+
+def test_tilde_fences_and_double_backtick_code_are_left_alone() -> None:
+    docs = group_passages(HITS, {})
+    reply = "Set it [2]:\n~~~\nx = a[1]\n~~~\nOr ``y = b[1]`` and ``z`[1]`` [1]."
+    text, citations = finalize(reply, docs)
+    assert "x = a[1]" in text and "``y = b[1]``" in text and "``z`[1]``" in text
+    assert text.startswith("Set it [1]:") and text.endswith("[2].")
+    assert [c.document_id for c in citations] == ["docs:b.md", "docs:a.md"]
+
+
+def test_more_no_answer_forms() -> None:
+    from openrag.generation.citations import NO_ANSWER_MESSAGE
+
+    docs = group_passages(HITS, {})
+    for reply in (
+        "_NO_ANSWER_",
+        "__NO_ANSWER__",
+        '"NO_ANSWER"',
+        "\u201cNO_ANSWER\u201d",
+        "The documents only cover deployment, not billing.\n\nNO_ANSWER",
+        "None of the passages mention it.\n**NO_ANSWER**.",
+    ):
+        assert finalize(reply, docs) == (NO_ANSWER_MESSAGE, []), reply
+    # Still answers: the word in the middle of a sentence, or a longer identifier.
+    for reply in ("The NO_ANSWER flag is documented [1].", "NO_ANSWERS are rare [1]."):
+        assert finalize(reply, docs)[0] != NO_ANSWER_MESSAGE, reply
+
+
+def test_reply_left_empty_after_removing_invalid_markers_is_no_answer() -> None:
+    from openrag.generation.citations import NO_ANSWER_MESSAGE
+
+    docs = group_passages(HITS, {})
+    for reply in ("[9]", " [9] [12] ", "[3, 7]"):
+        assert finalize(reply, docs) == (NO_ANSWER_MESSAGE, []), reply
