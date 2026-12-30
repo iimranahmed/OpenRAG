@@ -42,6 +42,9 @@ class FilesConnector:
         if not os.access(self.root, os.R_OK | os.X_OK):
             raise SourceUnavailable(self.name, self.root, "cannot be read")
 
+    def _rel(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
     def _paths(self) -> list[Path]:
         seen: set[Path] = set()
         try:
@@ -65,6 +68,14 @@ class FilesConnector:
         if not tag or fingerprint != self.access.fingerprint():
             return 0.0
         return float(mtime)
+
+    def document_ids(self) -> set[str]:
+        """Ids of documents currently present at the source (spec 010, #6).
+
+        Uses the same path listing as fetch(); a file skipped as binary or unreadable
+        is still present, so it is not treated as deleted.
+        """
+        return {f"{self.name}:{self._rel(path)}" for path in self._paths()}
 
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
         self._check_root()  # before yielding anything: a failed sync writes nothing

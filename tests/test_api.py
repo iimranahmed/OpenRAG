@@ -153,3 +153,31 @@ def test_failed_resync_keeps_the_cursor(tmp_path: Path) -> None:
         assert c.post("/v1/sources/docs/sync").status_code == 409
         [info] = c.get("/v1/sources").json()
         assert info["cursor"] == first
+
+
+# --- Spec 010 (#6): the sync result reports deleted documents ------------------------------
+
+
+def test_sync_result_reports_deleted_documents(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("alpha")
+    (folder / "b.md").write_text("beta")
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(folder)},
+        access=AccessConfig(public=True),
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        first = c.post("/v1/sources/docs/sync").json()
+        assert first["deleted"] == 0
+        (folder / "b.md").unlink()
+        second = c.post("/v1/sources/docs/sync").json()
+        assert second["deleted"] == 1
+        hits = c.post(
+            "/v1/search",
+            json={"query": "beta"},
+            headers={"X-OpenRAG-User": "alice"},
+        ).json()
+        assert all("beta" not in h["chunk"]["content"] for h in hits)
