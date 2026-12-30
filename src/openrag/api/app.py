@@ -139,6 +139,25 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         request.app.state.cursors[name] = result.cursor
         return result
 
+    @app.get("/v1/documents/{document_id:path}")
+    async def get_document(
+        document_id: str, request: Request, who: Annotated[Principal, Depends(principal)]
+    ) -> dict[str, object]:
+        """A document and its chunks the caller may see (spec 013).
+
+        404 when the id is unknown or nothing in it is visible to the caller — the same
+        response, so a hidden document cannot be told apart from a missing one.
+        """
+        stores = request.app.state.writers
+        chunks = []
+        for store in stores:
+            chunks = await store.document_chunks(document_id, who)
+            if chunks:
+                break
+        if not chunks:
+            raise HTTPException(404, "Document not found")
+        return {"id": document_id, "chunks": [c.model_dump() for c in chunks]}
+
     @app.post("/v1/search")
     async def search(
         body: SearchRequest, request: Request, who: Annotated[Principal, Depends(principal)]

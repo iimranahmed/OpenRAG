@@ -62,6 +62,10 @@ class ChunkStore(Searcher, Protocol):
 
     async def delete_document(self, document_id: str) -> None: ...
 
+    async def document_chunks(self, document_id: str, principal: Principal) -> list[Chunk]:
+        """Chunks of one document the principal may see, ordered by position (spec 013)."""
+        ...
+
     async def search(
         self,
         query: str,

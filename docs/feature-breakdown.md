@@ -148,7 +148,7 @@ groundedness check (later, with F3.2).
 | API: `GET /v1/health`, `GET /v1/sources`, `POST /v1/sources/{name}/sync`, `POST /v1/search`; interactive page at `/docs` | ✅ | |
 | API: `POST /v1/query` | ✅ | #3 (streaming: #30) |
 | API: `POST /v1/sources` (register a source), `DELETE /v1/sources/{id}` (remove a source and its data) | ⬜ listed in the README, not implemented | _none yet_ |
-| API: `GET /v1/documents/{id}` (document and its chunks) | ⬜ listed in the README, not implemented | _none yet_ |
+| API: `GET /v1/documents/{id}` (document and its chunks) | ✅ | spec 013 |
 | API: `POST /v1/feedback` (answer feedback) | ⬜ listed in the README, not implemented | _none yet_ (with F1.5 / F3.2) |
 | CLI: `version`, `serve`, `sources`, `search` | ✅ | |
 | Docker Compose: Postgres + API; optional services behind profiles | ✅ | |
