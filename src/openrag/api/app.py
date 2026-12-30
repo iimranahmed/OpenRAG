@@ -13,9 +13,11 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from openrag import __version__
+from openrag.api.search_page import SEARCH_PAGE_HTML
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
@@ -138,6 +140,11 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
 
     def states(request: Request) -> SyncStateStore:
         return request.app.state.sync_state  # type: ignore[no-any-return]
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def search_page() -> str:
+        """The search page (spec 012, first slice of #12): a client of /v1/search."""
+        return SEARCH_PAGE_HTML
 
     @app.get("/v1/health")
     async def health() -> dict[str, str]:
