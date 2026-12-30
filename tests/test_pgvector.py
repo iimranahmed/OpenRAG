@@ -652,8 +652,8 @@ async def test_hidden_rows_do_not_shrink_visible_results(store, mode) -> None:  
 
     Proves hidden rows are never returned and don't cost an outsider visible results.
     At this size the planner uses a sequential scan, not the HNSW index, so this does
-    not exercise HNSW post-filtering or `hnsw.iterative_scan`; that needs a test that
-    forces the index path (#27).
+    not exercise HNSW post-filtering or `hnsw.iterative_scan`; that is covered by
+    `test_hidden_rows_do_not_shrink_results_through_hnsw_index_path` (#27).
     """
     hidden = [
         chunk(f"h{i}", f"hd{i}", f"vault ledger reconciliation entry {i}", ACL(groups={"payments"}))
@@ -668,6 +668,132 @@ async def test_hidden_rows_do_not_shrink_visible_results(store, mode) -> None:  
         "vault ledger reconciliation", Principal(user_id="bob"), 5
     )
     assert sorted(h.chunk.id for h in hits) == [f"v{i}" for i in range(5)]
+
+
+def _hnsw_force_url() -> str:
+    """DSN with sequential scans disabled, so the planner takes the HNSW index path
+    (research R1: a pool-wide setting; production code stays untouched)."""
+    assert PG_URL
+    sep = "&" if "?" in PG_URL else "?"
+    return f"{PG_URL}{sep}options=-c%20enable_seqscan%3Doff"
+
+
+def _pgvector_supports_iterative_scan() -> bool:
+    """True when the installed pgvector has hnsw.iterative_scan (>= 0.8; research R4)."""
+    from psycopg import Connection
+    from psycopg.rows import tuple_row
+
+    assert PG_URL
+    with Connection.connect(PG_URL, autocommit=True, row_factory=tuple_row) as conn:
+        row = conn.execute(
+            "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+        ).fetchone()
+    if not row or not row[0]:
+        return False
+    major, minor = (int(part) for part in str(row[0]).split(".")[:2])
+    return (major, minor) >= (0, 8)
+
+
+async def test_hidden_rows_do_not_shrink_results_through_hnsw_index_path() -> None:
+    """Spec 008 (#27): the approximate path, where post-filtering can drop hidden
+    neighbours and leave an outsider with fewer than top_k results.
+
+    Forced setup: sequential scans off, so the plan is an HNSW index scan; 200 hidden
+    rows identical to the query (distance 0) sit closer than 5 visible rows; ef_search
+    is 10. With iterative scan on the scan keeps expanding until the 5 visible rows are
+    found; with it off the result is empty -- the regression this test exists to catch.
+    """
+    import numpy as np
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_hnsw_path_{uuid.uuid4().hex[:8]}"
+    s = PgVectorStore(
+        _hnsw_force_url(), HashEmbedder(dimensions=64), table=table, max_pool_size=1, ef_search=10
+    )
+    await s.open()
+    try:
+        if not _pgvector_supports_iterative_scan():  # FR-006
+            pytest.skip("hnsw.iterative_scan needs pgvector >= 0.8 (research R4)")
+        hidden = [
+            chunk(f"h{i}", f"hd{i}", "ledger reconciliation", ACL(groups={"payments"}))
+            for i in range(200)
+        ]
+        visible = [chunk(f"v{i}", f"vd{i}", f"banana doc {i}", ACL(public=True)) for i in range(5)]
+        await s.upsert(hidden + visible)
+
+        # FR-001: the plan really is the HNSW index scan, not a sequential scan
+        [q] = await s.embedder.embed(["ledger reconciliation"])
+        async with s.pool.connection() as conn:
+            plan = await (
+                await conn.execute(
+                    sql.SQL(
+                        "EXPLAIN (COSTS OFF) SELECT id FROM {table} WHERE "
+                        "(acl_public OR %s = ANY(acl_users) OR acl_groups && %s::text[]) "
+                        "ORDER BY embedding <=> %s LIMIT 5"
+                    ).format(table=sql.Identifier(table)),
+                    ("bob", [], np.asarray(q, dtype=np.float32)),
+                )
+            ).fetchall()
+        lines = [row[0] for row in plan]
+        assert any(f"{table}_embedding_hnsw_idx" in line for line in lines), lines
+        assert not any("Seq Scan" in line for line in lines), lines
+
+        # FR-002: an outsider gets all five visible rows, and no hidden row
+        hits = await s.search("ledger reconciliation", Principal(user_id="bob"), 5)
+        assert sorted(h.chunk.id for h in hits) == [f"v{i}" for i in range(5)]
+        assert all(h.chunk.acl.public for h in hits)
+    finally:
+        await s.close()
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
+async def test_hnsw_filtered_search_shrinks_without_iterative_scan() -> None:  # type: ignore[no-untyped-def]
+    """FR-003: the same forced-HNSW setup with iterative scan off returns no visible
+    rows. This is the regression the HNSW-path test exists to catch, and it keeps that
+    test honest: if the setup ever stops depending on iterative scan, this test fails.
+    """
+    import numpy as np
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_hnsw_off_{uuid.uuid4().hex[:8]}"
+    s = PgVectorStore(
+        _hnsw_force_url(), HashEmbedder(dimensions=64), table=table, max_pool_size=1, ef_search=10
+    )
+    await s.open()
+    try:
+        if not _pgvector_supports_iterative_scan():
+            pytest.skip("hnsw.iterative_scan needs pgvector >= 0.8 (research R4)")
+        hidden = [
+            chunk(f"h{i}", f"hd{i}", "ledger reconciliation", ACL(groups={"payments"}))
+            for i in range(200)
+        ]
+        visible = [chunk(f"v{i}", f"vd{i}", f"banana doc {i}", ACL(public=True)) for i in range(5)]
+        await s.upsert(hidden + visible)
+        [q] = await s.embedder.embed(["ledger reconciliation"])
+        async with s.pool.connection() as conn:
+            await conn.execute("SET hnsw.iterative_scan = off")
+            rows = await (
+                await conn.execute(
+                    sql.SQL(
+                        "SELECT id FROM {table} WHERE "
+                        "(acl_public OR %s = ANY(acl_users) OR acl_groups && %s::text[]) "
+                        "ORDER BY embedding <=> %s LIMIT 5"
+                    ).format(table=sql.Identifier(table)),
+                    ("bob", [], np.asarray(q, dtype=np.float32)),
+                )
+            ).fetchall()
+        assert [r[0] for r in rows] == []
+    finally:
+        await s.close()
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
 async def test_access_change_rewrites_acl_of_unchanged_rows(store, two_sources) -> None:  # type: ignore[no-untyped-def]
