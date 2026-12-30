@@ -307,3 +307,67 @@ def test_query_without_the_anthropic_sdk_is_503(
         c.post("/v1/sources/docs/sync")
         r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
     assert r.status_code == 503 and "openrag[anthropic]" in r.json()["detail"]
+
+
+# --- Spec 013: GET /v1/documents/{id} ---------------------------------------------------
+
+
+def _doc_source(folder: Path, name: str = "docs", **access: object) -> SourceConfig:
+    return SourceConfig(
+        type=SourceType.FILES,
+        name=name,
+        options={"path": str(folder)},
+        access=AccessConfig(**access),  # type: ignore[arg-type]
+    )
+
+
+def test_get_document_returns_chunks_in_order(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    (folder / "guide").mkdir(parents=True)
+    (folder / "guide" / "setup.md").write_text(
+        "# Setup\n\nfirst paragraph text\n\n## Next\n\nsecond paragraph text\n"
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[_doc_source(folder, public=True)]))) as c:
+        assert c.post("/v1/sources/docs/sync").status_code == 200
+        r = c.get("/v1/documents/docs:guide/setup.md")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["id"] == "docs:guide/setup.md"
+        positions = [chunk["position"] for chunk in body["chunks"]]
+        assert positions == sorted(positions) and len(positions) >= 2
+
+
+def test_get_document_unknown_id_is_404(tmp_path: Path) -> None:
+    with TestClient(create_app(OpenRAGConfig())) as c:
+        assert c.get("/v1/documents/docs:nope.md").status_code == 404
+
+
+def test_get_document_hidden_is_404_like_unknown(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "ledger.md").write_text("# Ledger\n\nsecret ledger text")
+    src = _doc_source(folder, groups=["payments"])
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        assert c.post("/v1/sources/docs/sync").status_code == 200
+        outsider = c.get("/v1/documents/docs:ledger.md", headers={"X-OpenRAG-User": "bob"})
+        unknown = c.get("/v1/documents/docs:other.md", headers={"X-OpenRAG-User": "bob"})
+        anonymous = c.get("/v1/documents/docs:ledger.md")
+        assert outsider.status_code == 404
+        assert outsider.json() == unknown.json()  # no existence leak
+        assert anonymous.status_code == 404
+        member = c.get(
+            "/v1/documents/docs:ledger.md",
+            headers={"X-OpenRAG-User": "carol", "X-OpenRAG-Groups": "payments"},
+        )
+        assert member.status_code == 200
+        assert "secret ledger text" in member.json()["chunks"][0]["content"]
+
+
+def test_get_document_accepts_url_encoded_id(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "notes.md").write_text("# Notes\n\nhello notes")
+    with TestClient(create_app(OpenRAGConfig(sources=[_doc_source(folder, public=True)]))) as c:
+        c.post("/v1/sources/docs/sync")
+        assert c.get("/v1/documents/docs%3Anotes.md").status_code == 200
+        assert c.get("/v1/documents/docs:notes.md").status_code == 200
