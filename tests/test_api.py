@@ -754,3 +754,40 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+# --- Spec 012 (#12, first slice): a search page served by the API ---------------------------
+
+
+def test_search_page_is_served_at_root() -> None:
+    with TestClient(create_app(OpenRAGConfig())) as c:
+        r = c.get("/")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/html")
+        html = r.text
+        assert "<form" in html
+        assert 'type="submit"' in html or "<button" in html
+        assert "/v1/search" in html
+        assert "X-OpenRAG-User" in html and "X-OpenRAG-Groups" in html
+        # content is rendered as text, never assigned as HTML
+        assert "innerHTML" not in html
+        assert "No results" in html  # the empty state is written out
+        assert "color-scheme: light" in html  # readable even in a dark browser theme
+
+
+def test_search_page_does_not_change_api_routes_or_schema() -> None:
+    with TestClient(create_app(OpenRAGConfig())) as c:
+        assert c.get("/v1/health").status_code == 200
+        assert c.get("/v1/sources").status_code == 200
+        paths = c.get("/openapi.json").json()["paths"]
+        assert "/v1/search" in paths and "post" in paths["/v1/search"]
+        assert "/" in paths and "get" in paths["/"]
+        assert set(paths["/v1/search"]) == {"post"}
+
+
+def test_search_page_only_calls_the_search_endpoint() -> None:
+    with TestClient(create_app(OpenRAGConfig())) as c:
+        html = c.get("/").text
+        assert html.count("/v1/") == html.count("/v1/search")
+        # no client-side ACL logic or privileged path in the page
+        assert "acl" not in html.lower()
