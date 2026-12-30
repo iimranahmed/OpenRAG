@@ -21,10 +21,11 @@ Requires the `postgres` extra: pip install "openrag[postgres]".
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 
-from openrag.core.interfaces import Embedder
+from openrag.core.interfaces import Embedder, SyncInProgress, SyncState
 from openrag.core.models import ACL, Chunk, Principal, ScoredChunk
 
 try:
@@ -86,6 +87,19 @@ _CONFIG_MARKER = "openrag:text_search_config="
 # Which embedder built the vectors (spec 005, #22): checked on open so a model change of
 # the same size is caught instead of mixing incompatible vectors.
 _MODEL_MARKER = "openrag:embedder="
+
+# Where each source's last successful sync stopped (spec 006). Created and reset together
+# with the chunk table: rebuilding the index must also forget every position (R2).
+_CREATE_SYNC_STATE = """
+CREATE TABLE {state} (
+    source    text PRIMARY KEY,
+    cursor    text,
+    synced_at timestamptz NOT NULL DEFAULT now(),
+    documents integer NOT NULL DEFAULT 0 CHECK (documents >= 0),
+    chunks    integer NOT NULL DEFAULT 0 CHECK (chunks >= 0),
+    skipped   integer NOT NULL DEFAULT 0 CHECK (skipped >= 0)
+)
+"""
 
 # Quote one lexeme for tsquery input, where backslash and single quote are the escapes:
 # chr(39) is ' and chr(92) is \\. (quote_literal is wrong here: for text containing a
@@ -238,7 +252,12 @@ class PgVectorStore:
                         )
                     ).fetchall()
                 }
+                state = sql.Identifier(self.state_table)
                 if not columns:
+                    # A new index starts with no sync positions, even if a state table
+                    # outlived a dropped chunk table (spec 006 R2).
+                    await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(state))
+                    await conn.execute(sql.SQL(_CREATE_SYNC_STATE).format(state=state))
                     await conn.execute(
                         sql.SQL(_CREATE_TABLE).format(
                             table=sql.Identifier(t),
@@ -254,6 +273,13 @@ class PgVectorStore:
                         )
                     )
                     return
+                # Existing index without a state table (created before spec 006, or the
+                # state table was dropped): create it; missing state means a full sync.
+                found = await (
+                    await conn.execute("SELECT to_regclass(quote_ident(%s))", (self.state_table,))
+                ).fetchone()
+                if found is None or found[0] is None:
+                    await conn.execute(sql.SQL(_CREATE_SYNC_STATE).format(state=state))
 
             await self._check_existing_table(conn, columns, dim, canonical)
 
@@ -360,6 +386,13 @@ class PgVectorStore:
                     t,
                     "invalid" if name in present else "missing",
                 )
+
+    @property
+    def state_table(self) -> str:
+        return f"{self.table}_sync_state"
+
+    def sync_state(self) -> PgSyncState:
+        return PgSyncState(self)
 
     @property
     def pool(self) -> AsyncConnectionPool[AsyncConnection[Any]]:
@@ -541,6 +574,69 @@ class PgVectorStore:
         async with self.pool.connection() as conn:
             row = await (await conn.execute(query)).fetchone()
         return int(row[0]) if row else 0
+
+
+class PgSyncState:
+    """Sync state in ``<table>_sync_state``, shared by every instance using the index.
+
+    ``lock`` holds a session advisory lock on a dedicated connection for the whole sync,
+    so a crashed instance never leaves a source locked (spec 006 R4).
+    """
+
+    def __init__(self, store: PgVectorStore) -> None:
+        self.store = store
+        self._select = sql.SQL(
+            "SELECT source, cursor, documents, chunks, skipped, synced_at FROM {}"
+        ).format(sql.Identifier(store.state_table))
+
+    @staticmethod
+    def _row(r: Sequence[Any]) -> SyncState:
+        return SyncState(
+            source=r[0], cursor=r[1], documents=r[2], chunks=r[3], skipped=r[4], synced_at=r[5]
+        )
+
+    async def get(self, source: str) -> SyncState | None:
+        async with self.store.pool.connection() as conn:
+            row = await (
+                await conn.execute(self._select + sql.SQL(" WHERE source = %s"), (source,))
+            ).fetchone()
+        return self._row(row) if row else None
+
+    async def all(self) -> dict[str, SyncState]:
+        async with self.store.pool.connection() as conn:
+            rows = await (await conn.execute(self._select)).fetchall()
+        return {r[0]: self._row(r) for r in rows}
+
+    async def save(self, state: SyncState) -> SyncState:
+        query = sql.SQL(
+            "INSERT INTO {t} (source, cursor, documents, chunks, skipped, synced_at) "
+            "VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (source) DO UPDATE SET "
+            "cursor = EXCLUDED.cursor, documents = EXCLUDED.documents, "
+            "chunks = EXCLUDED.chunks, skipped = EXCLUDED.skipped, synced_at = now() "
+            "RETURNING source, cursor, documents, chunks, skipped, synced_at"
+        ).format(t=sql.Identifier(self.store.state_table))
+        params = (state.source, state.cursor, state.documents, state.chunks, state.skipped)
+        async with self.store.pool.connection() as conn:
+            row = await (await conn.execute(query, params)).fetchone()
+        assert row is not None
+        return self._row(row)
+
+    @asynccontextmanager
+    async def lock(self, source: str) -> AsyncIterator[None]:
+        # Two 32-bit keys (table, source): keeps different sources from sharing a key.
+        keys = (self.store.table, source)
+        async with self.store.pool.connection() as conn:
+            row = await (
+                await conn.execute("SELECT pg_try_advisory_lock(hashtext(%s), hashtext(%s))", keys)
+            ).fetchone()
+            await conn.commit()
+            if not (row and row[0]):
+                raise SyncInProgress(source)
+            try:
+                yield
+            finally:
+                await conn.execute("SELECT pg_advisory_unlock(hashtext(%s), hashtext(%s))", keys)
+                await conn.commit()
 
 
 class PgKeywordSearcher:

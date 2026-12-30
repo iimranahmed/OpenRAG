@@ -17,18 +17,18 @@ re-applies access rules to unchanged files.
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm the baseline gate on this branch (ruff, mypy, unit and integration tests green) before any change; no files change
+- [X] T001 Confirm the baseline gate on this branch (ruff, mypy, unit and integration tests green) before any change; no files change
 
 ---
 
 ## Phase 2: Foundational (blocks all stories)
 
-- [ ] T002 [P] Write protocol tests in tests/test_sync_state.py, parametrised over the in-memory and Postgres implementations (Postgres part marked integration): `get` of an unknown source is None; `save` then `get` returns cursor, documents, chunks, skipped and a time-zone-aware `synced_at` (fields per data-model.md `SyncState.cursor`, `SyncState.synced_at`, `SyncState.documents`, `SyncState.chunks`, `SyncState.skipped`); `save` replaces the previous row; `all()` returns every saved source; `lock(source)` held → a second `lock(source)` raises `SyncInProgress`, a different source does not; the lock is released after the block, also when it raises
-- [ ] T003 Add `SyncState` (dataclass), `SyncInProgress` (exception) and the `SyncStateStore` protocol (`get`, `all`, `save`, async-context-manager `lock`) to src/openrag/core/interfaces.py, per data-model.md `SyncState` (`SyncState.source` is the key; `SyncState.synced_at` is set by the store, not the caller)
-- [ ] T004 [P] Implement `InMemorySyncState` in src/openrag/indexing/sync_state.py (dict of `SyncState`; per-source `asyncio.Lock`, refused with `SyncInProgress` when already locked; `synced_at` = `datetime.now(UTC)`, research R7)
-- [ ] T005 Implement `PgSyncState` in src/openrag/indexing/pgvector.py, returned by `PgVectorStore.sync_state()`: table `<table>_sync_state` (columns per data-model.md `SyncState`; `synced_at timestamptz DEFAULT now()`, upsert sets it to `now()`); `lock` takes `pg_try_advisory_lock(hashtext('openrag:sync:<table>:<source>'))` on a pool connection held for the block and unlocks in `finally` (research R4)
-- [ ] T006 In `PgVectorStore._ensure_schema` (src/openrag/indexing/pgvector.py): when creating the chunk table, `DROP TABLE IF EXISTS` and create `<table>_sync_state` in the same transaction; when the chunk table exists but the state table doesn't, create it (still under the `openrag:schema:<table>` advisory lock); never alter an existing state table (research R2, Principle IV)
-- [ ] T007 Add `sync_state: SyncStateStore` to `Index` in src/openrag/indexing/factory.py: `PgSyncState` only when every writer is the pgvector store (keyword store `postgres` or disabled), otherwise `InMemorySyncState` (research R3); unit test for both choices in tests/test_sync_state.py
+- [X] T002 [P] Write protocol tests in tests/test_sync_state.py, parametrised over the in-memory and Postgres implementations (Postgres part marked integration): `get` of an unknown source is None; `save` then `get` returns cursor, documents, chunks, skipped and a time-zone-aware `synced_at` (fields per data-model.md `SyncState.cursor`, `SyncState.synced_at`, `SyncState.documents`, `SyncState.chunks`, `SyncState.skipped`); `save` replaces the previous row; `all()` returns every saved source; `lock(source)` held → a second `lock(source)` raises `SyncInProgress`, a different source does not; the lock is released after the block, also when it raises
+- [X] T003 Add `SyncState` (dataclass), `SyncInProgress` (exception) and the `SyncStateStore` protocol (`get`, `all`, `save`, async-context-manager `lock`) to src/openrag/core/interfaces.py, per data-model.md `SyncState` (`SyncState.source` is the key; `SyncState.synced_at` is set by the store, not the caller)
+- [X] T004 [P] Implement `InMemorySyncState` in src/openrag/indexing/sync_state.py (dict of `SyncState`; per-source `asyncio.Lock`, refused with `SyncInProgress` when already locked; `synced_at` = `datetime.now(UTC)`, research R7)
+- [X] T005 Implement `PgSyncState` in src/openrag/indexing/pgvector.py, returned by `PgVectorStore.sync_state()`: table `<table>_sync_state` (columns per data-model.md `SyncState`; `synced_at timestamptz DEFAULT now()`, upsert sets it to `now()`); `lock` takes `pg_try_advisory_lock(hashtext('openrag:sync:<table>:<source>'))` on a pool connection held for the block and unlocks in `finally` (research R4)
+- [X] T006 In `PgVectorStore._ensure_schema` (src/openrag/indexing/pgvector.py): when creating the chunk table, `DROP TABLE IF EXISTS` and create `<table>_sync_state` in the same transaction; when the chunk table exists but the state table doesn't, create it (still under the `openrag:schema:<table>` advisory lock); never alter an existing state table (research R2, Principle IV)
+- [X] T007 Add `sync_state: SyncStateStore` to `Index` in src/openrag/indexing/factory.py: `PgSyncState` only when every writer is the pgvector store (keyword store `postgres` or disabled), otherwise `InMemorySyncState` (research R3); unit test for both choices in tests/test_sync_state.py
 
 **Checkpoint**: T002 passes for both implementations.
 
@@ -42,15 +42,15 @@ re-applies access rules to unchanged files.
 
 ### Tests (write first, must fail)
 
-- [ ] T008 [P] [US1] In tests/test_api.py (pgvector, integration): sync a files source, create a new app on the same database (restart), sync again → `documents == 0`; touch one file → `documents == 1`; `?full=true` → all documents
-- [ ] T009 [P] [US1] In tests/test_api.py: a sync that fails (connector raises mid-sync) leaves the stored cursor and `last_sync` unchanged, in memory and on pgvector (integration)
-- [ ] T010 [P] [US1] In tests/test_api.py (pgvector, integration, Principle I): sync a restricted source, restart, change its `access` setting without touching files, sync → the unchanged files get the new access rules (a user removed from access no longer finds them)
-- [ ] T011 [P] [US1] In tests/test_api.py: pgvector store + in-memory keyword store → after a restart the next sync is full (research R3)
+- [X] T008 [P] [US1] In tests/test_api.py (pgvector, integration): sync a files source, create a new app on the same database (restart), sync again → `documents == 0`; touch one file → `documents == 1`; `?full=true` → all documents
+- [X] T009 [P] [US1] In tests/test_api.py: a sync that fails (connector raises mid-sync) leaves the stored cursor and `last_sync` unchanged, in memory and on pgvector (integration)
+- [X] T010 [P] [US1] In tests/test_api.py (pgvector, integration, Principle I): sync a restricted source, restart, change its `access` setting without touching files, sync → the unchanged files get the new access rules (a user removed from access no longer finds them)
+- [X] T011 [P] [US1] In tests/test_api.py: pgvector store + in-memory keyword store → after a restart the next sync is full (research R3)
 
 ### Implementation
 
-- [ ] T012 [US1] In src/openrag/api/app.py: replace `app.state.cursors` with `index.sync_state`; `sync_source` takes `lock(name)`, reads the stored cursor (ignored when `full`), runs `ingest`, and saves `SyncState` (data-model.md `SyncState.cursor`, `SyncState.documents`, `SyncState.chunks`, `SyncState.skipped`) only on success; `cursor` in `/v1/sources` comes from the store
-- [ ] T013 [US1] Update the module docstring of src/openrag/api/app.py (sync state is no longer in memory) and make T008–T011 pass
+- [X] T012 [US1] In src/openrag/api/app.py: replace `app.state.cursors` with `index.sync_state`; `sync_source` takes `lock(name)`, reads the stored cursor (ignored when `full`), runs `ingest`, and saves `SyncState` (data-model.md `SyncState.cursor`, `SyncState.documents`, `SyncState.chunks`, `SyncState.skipped`) only on success; `cursor` in `/v1/sources` comes from the store
+- [X] T013 [US1] Update the module docstring of src/openrag/api/app.py (sync state is no longer in memory) and make T008–T011 pass
 
 **Checkpoint**: MVP: restarts no longer cause full re-syncs.
 

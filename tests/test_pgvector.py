@@ -36,7 +36,11 @@ async def store() -> AsyncIterator["PgVectorStore"]:  # noqa: F821
     finally:
         await s.close()
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 def chunk(cid: str, doc: str, text: str, acl: ACL) -> Chunk:
@@ -175,7 +179,11 @@ async def test_reopen_with_equivalent_config_spelling(spelling: str) -> None:
             ).open()
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 @pytest.mark.parametrize("name", ["x" * 41, "é" * 21, ""])
@@ -211,7 +219,11 @@ async def test_quoted_table_names_reopen_cleanly(prefix: str, caplog) -> None:  
         assert not [r for r in caplog.records if table in r.getMessage()]
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_enabling_keyword_search_later_needs_no_rebuild() -> None:
@@ -245,7 +257,11 @@ async def test_enabling_keyword_search_later_needs_no_rebuild() -> None:
             await s.close()
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_longest_allowed_table_name_reopens_cleanly(caplog) -> None:  # type: ignore[no-untyped-def]
@@ -268,7 +284,11 @@ async def test_longest_allowed_table_name_reopens_cleanly(caplog) -> None:  # ty
         assert not [r for r in caplog.records if table in r.getMessage()]
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-untyped-def]
@@ -318,7 +338,11 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
             assert client.portal.call(vector.search, "backoff", who, 5)[0].retriever == "pgvector"
     finally:
         with connect(PG_URL, autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 @asynccontextmanager
@@ -353,7 +377,11 @@ async def legacy_table(ids: list[str]) -> AsyncIterator[str]:
         yield table
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_open_on_up_to_date_table_takes_no_table_lock(store) -> None:  # type: ignore[no-untyped-def]

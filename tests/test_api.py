@@ -108,7 +108,10 @@ def test_access_change_applies_to_unchanged_files(
     with app_with(before) as first:
         cursor = first.post("/v1/sources/ledger/sync").json()["cursor"]
     with app_with(after) as second:  # in-memory stores start empty: re-ingest is required anyway
-        second.app.state.cursors["ledger"] = cursor  # type: ignore[attr-defined]
+        from openrag.core.interfaces import SyncState
+
+        state = second.app.state.sync_state  # type: ignore[attr-defined]
+        second.portal.call(state.save, SyncState(source="ledger", cursor=cursor))  # type: ignore[union-attr]
         assert second.post("/v1/sources/ledger/sync").json()["documents"] == 1
         assert second.post("/v1/search", json=query, headers=member).json()
         assert bool(second.post("/v1/search", json=query, headers=bob).json()) is bob_sees_it
@@ -373,3 +376,142 @@ def test_get_document_accepts_url_encoded_id(tmp_path: Path) -> None:
         c.post("/v1/sources/docs/sync")
         assert c.get("/v1/documents/docs%3Anotes.md").status_code == 200
         assert c.get("/v1/documents/docs:notes.md").status_code == 200
+
+
+# -- Spec 006: sync state survives restarts -------------------------------------------
+
+import os  # noqa: E402
+import uuid  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
+
+from openrag.core.config import StoreConfig  # noqa: E402
+
+PG_URL = os.environ.get("OPENRAG_TEST_PG_URL")
+needs_pg = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not PG_URL, reason="OPENRAG_TEST_PG_URL not set"),
+]
+
+
+@pytest.fixture
+def pg_table() -> Iterator[str]:
+    """A fresh chunk table name; the table and its sync state are dropped afterwards."""
+    import psycopg
+    from psycopg import sql
+
+    table = f"test_api_{uuid.uuid4().hex[:8]}"
+    yield table
+    if not PG_URL:
+        return
+    with psycopg.connect(PG_URL, autocommit=True) as conn:
+        conn.execute(
+            sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+            )
+        )
+
+
+def pg_app(
+    table: str, sources: list[SourceConfig], keyword: str = "postgres", **kw: object
+) -> TestClient:
+    assert PG_URL
+    cfg = OpenRAGConfig(
+        sources=sources,
+        vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
+        keyword_store=StoreConfig(type=keyword),
+    )
+    return TestClient(create_app(cfg), **kw)  # type: ignore[arg-type]
+
+
+def files_source(path: Path, name: str = "docs", **access: object) -> SourceConfig:
+    return SourceConfig(
+        type=SourceType.FILES,
+        name=name,
+        options={"path": str(path)},
+        access=AccessConfig(**(access or {"public": True})),  # type: ignore[arg-type]
+    )
+
+
+def touch_later(path: Path) -> None:
+    st = path.stat()
+    os.utime(path, (st.st_atime + 10, st.st_mtime + 10))
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_restart_continues_from_the_last_sync(docs_dir: Path, pg_table: str, _: int) -> None:
+    """US1: no full re-sync after a restart; full=true still re-reads everything."""
+    with pg_app(pg_table, [files_source(docs_dir)]) as first:
+        everything = first.post("/v1/sources/docs/sync").json()["documents"]
+        assert everything >= 2
+    with pg_app(pg_table, [files_source(docs_dir)]) as second:  # restart
+        assert second.post("/v1/sources/docs/sync").json()["documents"] == 0
+        touch_later(docs_dir / "payments.md")
+        assert second.post("/v1/sources/docs/sync").json()["documents"] == 1
+        assert second.post("/v1/sources/docs/sync?full=true").json()["documents"] == everything
+    # A renamed source is a new source: full sync (spec edge case).
+    with pg_app(pg_table, [files_source(docs_dir, name="handbook")]) as renamed:
+        assert renamed.post("/v1/sources/handbook/sync").json()["documents"] == everything
+
+
+@pytest.mark.parametrize("backend", ["memory", pytest.param("pgvector", marks=needs_pg)])
+def test_failed_sync_keeps_the_stored_state(
+    docs_dir: Path, pg_table: str, backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US1 / FR-002."""
+    sources = [files_source(docs_dir)]
+    c = (
+        pg_app(pg_table, sources, raise_server_exceptions=False)
+        if backend == "pgvector"
+        else TestClient(create_app(OpenRAGConfig(sources=sources)), raise_server_exceptions=False)
+    )
+    with c:
+        c.post("/v1/sources/docs/sync")
+        before = c.get("/v1/sources").json()
+
+        async def boom(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("embedding service down")
+
+        monkeypatch.setattr("openrag.api.app.ingest", boom)
+        touch_later(docs_dir / "payments.md")
+        assert c.post("/v1/sources/docs/sync").status_code == 500
+        assert c.get("/v1/sources").json() == before
+        monkeypatch.undo()
+        assert c.post("/v1/sources/docs/sync").json()["documents"] == 1  # retried, not lost
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "bob_sees_it"),
+    [
+        pytest.param({"public": True}, {"groups": {"payments"}}, False, marks=needs_pg),
+        pytest.param({"groups": {"payments"}}, {"public": True}, True, marks=needs_pg),
+    ],
+)
+def test_access_change_after_restart_applies_to_unchanged_files(
+    two_sources: tuple[Path, Path],
+    pg_table: str,
+    before: dict[str, object],
+    after: dict[str, object],
+    bob_sees_it: bool,
+) -> None:
+    """US1, Principle I: the stored position must not let old access rules survive."""
+    restricted, _ = two_sources
+    query = {"query": "ledger reconciliation"}
+    member = {"X-OpenRAG-User": "carol", "X-OpenRAG-Groups": "payments"}
+    with pg_app(pg_table, [files_source(restricted, name="ledger", **before)]) as first:
+        assert first.post("/v1/sources/ledger/sync").json()["documents"] == 1
+    with pg_app(pg_table, [files_source(restricted, name="ledger", **after)]) as second:
+        assert second.post("/v1/sources/ledger/sync").json()["documents"] == 1
+        assert second.post("/v1/search", json=query, headers=member).json()
+        bob = second.post("/v1/search", json=query, headers={"X-OpenRAG-User": "bob"}).json()
+        assert bool(bob) is bob_sees_it
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_in_memory_keyword_store_means_a_full_sync_after_restart(
+    docs_dir: Path, pg_table: str, _: int
+) -> None:
+    """Research R3: the in-memory keyword index is empty after a restart, so sync fully."""
+    with pg_app(pg_table, [files_source(docs_dir)], keyword="memory") as first:
+        everything = first.post("/v1/sources/docs/sync").json()["documents"]
+    with pg_app(pg_table, [files_source(docs_dir)], keyword="memory") as second:
+        assert second.post("/v1/sources/docs/sync").json()["documents"] == everything

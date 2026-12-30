@@ -1,8 +1,8 @@
 """HTTP API.
 
-Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers, and sync
-cursors live in memory (a restart triggers a full, idempotent re-sync). Real SSO and
-persisted sync state replace these in Phase 2.
+Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers; real SSO
+replaces them in Phase 2. Sync state (where each source's last sync stopped) is stored with
+the index, so it survives restarts when the index does (spec 006).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import OpenRAGConfig, load_config
-from openrag.core.interfaces import LLM
+from openrag.core.interfaces import LLM, SyncState, SyncStateStore
 from openrag.core.models import Answer, Chunk, Principal, ScoredChunk
 from openrag.generation.answerer import Answerer
 from openrag.generation.errors import (
@@ -114,10 +114,13 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         config.generation,
         candidates=config.retrieval.top_k,
     )
-    app.state.cursors = {}
+    app.state.sync_state = index.sync_state
 
     def cfg(request: Request) -> OpenRAGConfig:
         return request.app.state.config  # type: ignore[no-any-return]
+
+    def states(request: Request) -> SyncStateStore:
+        return request.app.state.sync_state  # type: ignore[no-any-return]
 
     @app.get("/v1/health")
     async def health() -> dict[str, str]:
@@ -125,25 +128,39 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
 
     @app.get("/v1/sources")
     async def list_sources(request: Request) -> list[SourceInfo]:
-        return [
-            SourceInfo(name=s.name, type=s.type, cursor=request.app.state.cursors.get(s.name))
-            for s in cfg(request).sources
-        ]
+        stored = await states(request).all()
+        out = []
+        for s in cfg(request).sources:
+            st = stored.get(s.name)
+            out.append(SourceInfo(name=s.name, type=s.type, cursor=st.cursor if st else None))
+        return out
 
     @app.post("/v1/sources/{name}/sync")
     async def sync_source(name: str, request: Request, full: bool = False) -> SyncResult:
         source = next((s for s in cfg(request).sources if s.name == name), None)
         if source is None:
             raise HTTPException(404, f"Unknown source '{name}'")
+        store = states(request)
         try:
             connector = build_connector(source)
-            since = None if full else request.app.state.cursors.get(name)
-            result = await ingest(connector, TextChunker(), request.app.state.writers, since)
+            async with store.lock(name):
+                previous = None if full else await store.get(name)
+                since = previous.cursor if previous else None
+                result = await ingest(connector, TextChunker(), request.app.state.writers, since)
+                # Saved only after a successful sync: a failure keeps the previous position.
+                await store.save(
+                    SyncState(
+                        source=name,
+                        cursor=result.cursor,
+                        documents=result.documents,
+                        chunks=result.chunks,
+                        skipped=len(getattr(result, "skipped", ())),  # SyncResult.skipped: #29
+                    )
+                )
         except NotImplementedError as exc:
             raise HTTPException(501, str(exc)) from exc
-        except SourceUnavailable as exc:  # spec 004: say what to fix; cursor stays as it was
+        except SourceUnavailable as exc:  # spec 004: say what to fix; state stays as it was
             raise HTTPException(409, str(exc)) from None
-        request.app.state.cursors[name] = result.cursor
         return result
 
     @app.get("/v1/documents/{document_id:path}", response_model=DocumentResponse)

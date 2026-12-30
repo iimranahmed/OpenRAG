@@ -6,9 +6,10 @@ import os
 from dataclasses import dataclass, field
 
 from openrag.core.config import EmbeddingConfig, OpenRAGConfig
-from openrag.core.interfaces import ChunkStore, Embedder, Searcher
+from openrag.core.interfaces import ChunkStore, Embedder, Searcher, SyncStateStore
 from openrag.embeddings import HashEmbedder, OpenAICompatibleEmbedder
 from openrag.indexing.memory import InMemoryKeywordStore
+from openrag.indexing.sync_state import InMemorySyncState
 from openrag.indexing.vector_memory import InMemoryVectorStore
 
 
@@ -19,10 +20,13 @@ class Index:
     They differ when one store serves several kinds of search, e.g. a Postgres table that
     has both a vector index and a full-text index: written once, searched twice.
     Call ``open()`` on writers that have it before use, and ``close()`` after.
+    ``sync_state`` remembers where each source's last sync stopped; it is durable only
+    when every writer is (spec 006 R3).
     """
 
     writers: list[ChunkStore] = field(default_factory=list)
     searchers: list[Searcher] = field(default_factory=list)
+    sync_state: SyncStateStore = field(default_factory=InMemorySyncState)
 
 
 def build_embedder(config: EmbeddingConfig) -> Embedder:
@@ -86,4 +90,8 @@ def build_index(config: OpenRAGConfig, embedder: Embedder | None = None) -> Inde
         else:
             raise NotImplementedError(f"keyword_store type '{ks.type}' is not implemented yet")
 
+    # Positions may outlive a restart only if every part of the index does: with an
+    # in-memory writer, unchanged files would never reach it again (spec 006 R3).
+    if pg_store is not None and all(w is pg_store for w in index.writers):
+        index.sync_state = pg_store.sync_state()
     return index
