@@ -94,10 +94,10 @@ re-applies access rules to unchanged files.
 
 ## Phase 6: Polish & Cross-Cutting
 
-- [ ] T022 [P] Write docs/adr/0011-persist-sync-state-with-the-index.md (R1–R4) and add it to docs/adr/README.md
-- [ ] T023 [P] Update README.md: replace "sync progress is kept in memory (a restart re-syncs everything)" with the new behaviour, `last_sync` in the sources example, the 409, and that dropping the table also forgets sync positions
-- [ ] T024 [P] Update docs/feature-breakdown.md: #5 done
-- [ ] T025 Final gate: ruff, mypy, unit tests, integration tests 3 times in a row (T019 20 times); walk through quickstart.md steps 1–4 against `make up`
+- [X] T022 [P] Write docs/adr/0011-persist-sync-state-with-the-index.md (R1–R4) and add it to docs/adr/README.md
+- [X] T023 [P] Update README.md: replace "sync progress is kept in memory (a restart re-syncs everything)" with the new behaviour, `last_sync` in the sources example, the 409, and that dropping the table also forgets sync positions
+- [X] T024 [P] Update docs/feature-breakdown.md: #5 done
+- [X] T025 Final gate: ruff, mypy, unit tests, integration tests 3 times in a row (T019 20 times); walk through quickstart.md steps 1–4 against `make up`
 
 ---
 
