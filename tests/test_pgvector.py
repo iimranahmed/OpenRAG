@@ -1008,3 +1008,36 @@ async def test_search_filters_by_source_in_the_query(store) -> None:  # type: ig
         )
         assert [h.chunk.id for h in hits] == ["small:a#0"]
         assert len(await searcher.search("ledger reconciliation", anyone, 5, sources=None)) == 5
+
+
+# --- Spec 013: document_chunks on real pgvector --------------------------------------------
+
+
+async def test_document_chunks_filters_by_acl_and_orders_by_position(store) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert(
+        [
+            Chunk(
+                id="d#2", document_id="docs:d", position=2, content="third", acl=ACL(public=True)
+            ),
+            Chunk(
+                id="d#0", document_id="docs:d", position=0, content="first", acl=ACL(public=True)
+            ),
+            Chunk(
+                id="d#1", document_id="docs:d", position=1, content="second", acl=ACL(public=True)
+            ),
+            Chunk(
+                id="s#0",
+                document_id="docs:secret",
+                position=0,
+                content="secret",
+                acl=ACL(groups={"payments"}),
+            ),
+        ]
+    )
+    bob = Principal(user_id="bob")
+    got = await store.document_chunks("docs:d", bob)
+    assert [c.id for c in got] == ["d#0", "d#1", "d#2"]
+    assert await store.document_chunks("docs:secret", bob) == []
+    member = Principal(user_id="carol", groups={"payments"})
+    assert [c.content for c in await store.document_chunks("docs:secret", member)] == ["secret"]
+    assert await store.document_chunks("docs:missing", bob) == []

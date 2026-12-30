@@ -138,3 +138,30 @@ async def test_restricted_source_is_hidden_from_outsiders_in_memory(
         hits = await found(denied, "ledger reconciliation payments vault")
         assert not any(RESTRICTED_TEXT in c for c in hits)
         assert any(PUBLIC_TEXT in c for c in await found(denied, "lunch menu"))
+
+
+# --- Spec 013: document_chunks (store level, ACL + order) ---------------------------------
+
+
+async def test_document_chunks_filters_by_acl_and_orders_by_position() -> None:
+    from openrag.indexing import InMemoryKeywordStore, InMemoryVectorStore
+
+    chunks = [
+        Chunk(id="d#2", document_id="docs:d", position=2, content="third", acl=ACL(public=True)),
+        Chunk(id="d#0", document_id="docs:d", position=0, content="first", acl=ACL(public=True)),
+        Chunk(id="d#1", document_id="docs:d", position=1, content="second", acl=ACL(public=True)),
+        Chunk(
+            id="s#0",
+            document_id="docs:secret",
+            position=0,
+            content="secret",
+            acl=ACL(groups={"payments"}),
+        ),
+    ]
+    for store in (InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())):
+        await store.upsert(chunks)
+        got = await store.document_chunks("docs:d", Principal(user_id="bob"))
+        assert [c.id for c in got] == ["d#0", "d#1", "d#2"]
+        assert await store.document_chunks("docs:secret", Principal(user_id="bob")) == []
+        assert len(await store.document_chunks("docs:secret", MEMBER)) == 1
+        assert await store.document_chunks("docs:missing", Principal(user_id="bob")) == []
