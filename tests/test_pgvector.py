@@ -487,6 +487,85 @@ async def test_missing_index_is_reported_not_rebuilt_at_startup(store, caplog) -
     assert row == (None,)  # not rebuilt during startup
 
 
+# --- Spec 007 (#26): the ACL GIN indexes are never used, so they are not created
+
+
+async def _index_names(table: str) -> set[str]:
+    from psycopg import AsyncConnection
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        rows = await (
+            await conn.execute("SELECT indexname FROM pg_indexes WHERE tablename = %s", (table,))
+        ).fetchall()
+    return {r[0] for r in rows}
+
+
+async def test_new_table_has_no_acl_gin_indexes(store) -> None:  # type: ignore[no-untyped-def]
+    """The permission predicate never uses them (#26): a new table must not create them."""
+    t = store.table
+    assert await _index_names(t) == {
+        f"{t}_pkey",
+        f"{t}_document_id_idx",
+        f"{t}_embedding_hnsw_idx",
+        f"{t}_tsv_idx",
+    }
+
+
+async def test_missing_index_warning_never_mentions_the_dropped_acl_indexes(store, caplog) -> None:  # type: ignore[no-untyped-def]
+    """A retained index still warns; the dropped ACL names are not part of the check."""
+    import logging
+
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    idx = f"{store.table}_embedding_hnsw_idx"
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        await conn.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(idx)))
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
+    await PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=store.table)._ensure_schema()
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(idx in m and "missing" in m for m in messages)
+    assert not any(name in m for m in messages for name in ("acl_users_idx", "acl_groups_idx"))
+
+
+async def test_table_with_the_old_acl_indexes_opens_and_keeps_them(caplog) -> None:  # type: ignore[no-untyped-def]
+    """An existing table (built before this change) still has the two indexes;
+    startup is check-only, so it opens cleanly and leaves them alone (FR-005)."""
+    import logging
+
+    from psycopg import AsyncConnection, sql
+
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_old_acl_idx_{uuid.uuid4().hex[:8]}"
+    s = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table, max_pool_size=2)
+    await s.open()
+    await s.close()
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        for col in ("acl_users", "acl_groups"):
+            await conn.execute(
+                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} USING gin ({})").format(
+                    sql.Identifier(f"{table}_{col}_idx"),
+                    sql.Identifier(table),
+                    sql.Identifier(col),
+                )
+            )
+    caplog.set_level(logging.WARNING, logger="openrag.indexing.pgvector")
+    try:
+        again = PgVectorStore(PG_URL, HashEmbedder(dimensions=64), table=table)
+        await again.open()
+        await again.close()
+        assert not [r for r in caplog.records if table in r.getMessage()]
+        assert {f"{table}_acl_users_idx", f"{table}_acl_groups_idx"} <= await _index_names(table)
+    finally:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+
+
 # --- Spec 001 (connector access): restricted sources stay hidden (FR-003, FR-008, FR-010)
 
 
