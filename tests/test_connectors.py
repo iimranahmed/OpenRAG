@@ -573,3 +573,106 @@ async def test_listable_but_not_enterable_folder_without_is_file_raising(
         assert [(s.path, s.reason) for s in conn.skipped()] == [("locked/", "unreadable")]
     finally:
         os.chmod(tmp_path / "locked", 0o755)
+
+
+# --- Tushar's re-review of #29: locked folders outside the source, non-UTF-8 names
+
+
+@needs_non_root
+async def test_locked_folder_the_include_patterns_cannot_reach_is_not_reported(
+    tmp_path: Path,
+) -> None:
+    """include: docs/**/*.md with a locked pgdata/ next to docs/: pgdata/ is not part of
+    the source, so it isn't reported. A locked folder inside docs/ still is."""
+    import os
+
+    (tmp_path / "docs" / "private").mkdir(parents=True)
+    (tmp_path / "pgdata").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("a")
+    os.chmod(tmp_path / "pgdata", 0)
+    os.chmod(tmp_path / "docs" / "private", 0)
+    try:
+        conn = build_connector(
+            SourceConfig(
+                type=SourceType.FILES,
+                name="docs",
+                options={"path": str(tmp_path), "include": ["docs/**/*.md"]},
+                access=AccessConfig(public=True),
+            )
+        )
+        assert [d.title async for d in conn.fetch()] == ["docs/a.md"]
+        assert [(s.path, s.reason) for s in conn.skipped()] == [("docs/private/", "unreadable")]
+    finally:
+        os.chmod(tmp_path / "pgdata", 0o755)
+        os.chmod(tmp_path / "docs" / "private", 0o755)
+
+
+@needs_non_root
+async def test_git_does_not_report_a_locked_folder_with_no_tracked_files(tmp_path: Path) -> None:
+    import os
+
+    repo = _git_repo(tmp_path / "r", {"ok.md": b"fine"})
+    (repo / "scratch").mkdir()
+    (repo / "scratch" / "notes.md").write_text("untracked")
+    os.chmod(repo / "scratch", 0)
+    try:
+        conn = git_conn(repo)
+        assert [d.title async for d in conn.fetch()] == ["ok.md"]
+        assert conn.skipped() == []
+    finally:
+        os.chmod(repo / "scratch", 0o755)
+
+
+@pytest.mark.parametrize(
+    ("folder", "pattern", "covered"),
+    [
+        ("docs", "docs/**/*.md", True),
+        ("docs/private", "docs/**/*.md", True),
+        ("pgdata", "docs/**/*.md", False),
+        ("anything/deep", "**/*.md", True),
+        ("src", "*.md", False),  # top-level files only
+        ("src", "src/*.py", True),
+        ("src/pkg", "src/*.py", False),
+        ("Docs", "docs/*.md", True),  # case: err on the side of reporting
+        ("a", "a", False),  # the pattern names the folder itself, not its contents
+        ("v1", "v[0-9]/*.md", True),
+    ],
+)
+def test_folder_covered_by_pattern(folder: str, pattern: str, covered: bool) -> None:
+    from openrag.connectors.files import _could_contain
+
+    assert _could_contain(tuple(folder.split("/")), pattern) is covered
+
+
+async def test_locked_folder_whose_name_is_not_utf8_is_reported_safely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tushar: such a folder made the sync response fail to serialise (500). macOS can't
+    create one, so os.walk and os.access are simulated."""
+    import os
+
+    from openrag.connectors import files as files_module
+    from openrag.core.models import SkippedFile
+
+    (tmp_path / "ok.md").write_text("fine")
+    bad = "caf\udce9"  # what os.fsdecode gives for b"caf\xe9"
+    real_walk, real_access = os.walk, os.access
+
+    def fake_walk(top, *args, **kwargs):  # type: ignore[no-untyped-def]
+        for dirpath, dirnames, filenames in real_walk(top, *args, **kwargs):
+            if Path(dirpath) == tmp_path:
+                dirnames.append(bad)
+            yield dirpath, dirnames, filenames
+
+    def fake_access(path, mode, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if Path(path).name == bad:
+            return False
+        return real_access(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(files_module.os, "walk", fake_walk)
+    monkeypatch.setattr(files_module.os, "access", fake_access)
+    conn = files_conn(tmp_path, public=True)
+    assert [d.title async for d in conn.fetch()] == ["ok.md"]
+    assert [(s.path, s.reason) for s in conn.skipped()] == [("caf\ufffd/", "unreadable")]
+    for s in conn.skipped():
+        SkippedFile.model_validate_json(s.model_dump_json())  # serialisable
