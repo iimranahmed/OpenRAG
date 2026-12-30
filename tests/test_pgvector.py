@@ -591,7 +591,11 @@ async def test_table_with_the_old_acl_indexes_opens_and_keeps_them(caplog) -> No
         assert {f"{table}_acl_users_idx", f"{table}_acl_groups_idx"} <= await _index_names(table)
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 # --- Spec 001 (connector access): restricted sources stay hidden (FR-003, FR-008, FR-010)
