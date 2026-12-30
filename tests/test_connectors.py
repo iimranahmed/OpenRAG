@@ -432,7 +432,10 @@ async def test_file_deleted_after_listing_is_skipped(
 
 
 async def test_git_source_whose_repository_is_missing_still_fails(tmp_path: Path) -> None:
-    with pytest.raises(subprocess.CalledProcessError):
+    """Skipping is for single files; a missing repository still fails the sync (spec 004)."""
+    from openrag.connectors.errors import SourceUnavailable
+
+    with pytest.raises(SourceUnavailable, match="does not exist"):
         _ = [d async for d in git_conn(tmp_path / "no-such-repo").fetch()]
 
 
