@@ -10,8 +10,10 @@ from openrag.generation.prompt import NO_ANSWER, DocumentBlock
 
 NO_ANSWER_MESSAGE = "I couldn't find an answer to that in the sources available to you."
 
-# Citations are numbered from 1, so [0] is never a marker (e.g. `items[0]` in prose).
-_MARKER = re.compile(r"(\s*)\[([1-9]\d*(?:\s*,\s*[1-9]\d*)*)\]")
+# A bracketed list of numbers. Citations are numbered from 1, so a list of only zeros
+# (e.g. `items[0]` in prose) is left as written; in a mixed list like [1,0] the 0 is just
+# an invalid entry and is dropped (review of #31).
+_MARKER = re.compile(r"(\s*)\[(\d+(?:\s*,\s*\d+)*)\]")
 # Code is copied as is: `inline code` and ``` fenced blocks ``` never hold citations,
 # so `items[0]` survives (review of #31).
 _CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)  # only properly closed code counts
@@ -36,9 +38,11 @@ def finalize(reply: str, documents: Sequence[DocumentBlock]) -> tuple[str, list[
     renumber: dict[int, int] = {}
 
     def replace(match: re.Match[str]) -> str:
+        numbers = [int(raw) for raw in match.group(2).split(",")]
+        if not any(numbers):  # only zeros: not a citation (e.g. items[0])
+            return match.group(0)
         kept: list[int] = []
-        for raw in match.group(2).split(","):
-            n = int(raw)
+        for n in numbers:
             if n in by_number:
                 renumber.setdefault(n, len(renumber) + 1)
                 if renumber[n] not in kept:

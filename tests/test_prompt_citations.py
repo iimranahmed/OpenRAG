@@ -149,3 +149,16 @@ def test_no_answer_with_parenthesis_or_new_line() -> None:
         "NO_ANSWER\n\nThe documents do not cover this.",
     ):
         assert finalize(reply, docs) == (NO_ANSWER_MESSAGE, []), reply
+
+
+def test_marker_lists_mixing_zero_with_valid_numbers() -> None:
+    """Review of #31 (Abhishek): [1,0] is a citation list with one invalid entry, not text.
+    Only lists made entirely of zeros (like items[0]) stay as written."""
+    docs = group_passages(HITS, {})
+    text, citations = finalize("see [2,0] and [1]", docs)
+    assert text == "see [1] and [2]"
+    assert [c.id for c in citations] == [1, 2]
+    assert finalize("first [0, 1]", docs)[0] == "first [1]"
+    assert finalize("Use items[0] and m[0][0] here [1].", docs)[0] == (
+        "Use items[0] and m[0][0] here [1]."
+    )
