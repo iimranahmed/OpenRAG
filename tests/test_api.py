@@ -781,8 +781,8 @@ def test_search_page_does_not_change_api_routes_or_schema() -> None:
         assert c.get("/v1/sources").status_code == 200
         paths = c.get("/openapi.json").json()["paths"]
         assert "/v1/search" in paths and "post" in paths["/v1/search"]
-        assert "/" in paths and "get" in paths["/"]
         assert set(paths["/v1/search"]) == {"post"}
+        assert "/" not in paths  # the page is not part of the API schema (FR-006)
 
 
 def test_search_page_only_calls_the_search_endpoint() -> None:

@@ -22,8 +22,9 @@ slices.
 ### User Story 1 - A person can search the index from a browser (Priority: P1)
 
 Someone opens `http://localhost:8000/` in a browser, types a question, and sees the
-matching passages with their title, source and a link to the document — no curl or
-JSON.
+matching passages with their title and snippet — no curl or JSON. (A document link
+appears once chunks carry a `url` metadata field, which arrives with #31; browsers
+also block `file://` links from an http page, so files sources will show text only.)
 
 **Why this priority**: it is the first usable face on the product; everything else in
 #12 (chat, source management) builds on a page that can show results.
@@ -74,7 +75,9 @@ outsider's identity shows only public chunks.
 - **FR-002**: Submitting the form MUST call `POST /v1/search` with `{query, top_k}` and
   send the identity headers from page fields (user, groups).
 - **FR-003**: Results MUST be rendered with the chunk's document id, title/breadcrumb
-  (if any), content snippet, score and URL (if any).
+  (if any), content snippet and score. A document link is shown when the chunk metadata
+  carries a safe `url` (`http`/`https`/`file`); on `main` it does not yet (#31), so the
+  link is optional rather than promised.
 - **FR-004**: The page MUST render chunk content as text (no `innerHTML` of content) so
   indexed HTML cannot execute in the page.
 - **FR-005**: An empty result MUST show "No results"; a failed request MUST show an
