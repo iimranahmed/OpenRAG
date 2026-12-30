@@ -64,12 +64,12 @@ re-applies access rules to unchanged files.
 
 ### Tests (write first, must fail)
 
-- [ ] T014 [P] [US2] In tests/test_api.py: after a sync, `/v1/sources` shows `last_sync.at` (ISO 8601 with time zone), `documents`, `chunks`, `skipped` matching the sync result; an unsynced source shows `last_sync: null`; on pgvector the same after a restart (integration); a source removed from the config isn't listed
+- [X] T014 [P] [US2] In tests/test_api.py: after a sync, `/v1/sources` shows `last_sync.at` (ISO 8601 with time zone), `documents`, `chunks`, `skipped` matching the sync result; an unsynced source shows `last_sync: null`; on pgvector the same after a restart (integration); a source removed from the config isn't listed
 
 ### Implementation
 
-- [ ] T015 [US2] Add `LastSync` and `SourceInfo.last_sync` in src/openrag/api/app.py, filled from one `sync_state.all()` call (data-model.md `SyncState.synced_at`, `SyncState.documents`, `SyncState.chunks`, `SyncState.skipped`)
-- [ ] T016 [US2] Wire the skipped count: if `SyncResult.skipped` exists on the branch (#29 merged), save `len(result.skipped)`; otherwise save 0 and leave a note in the PR, in src/openrag/api/app.py
+- [X] T015 [US2] Add `LastSync` and `SourceInfo.last_sync` in src/openrag/api/app.py, filled from one `sync_state.all()` call (data-model.md `SyncState.synced_at`, `SyncState.documents`, `SyncState.chunks`, `SyncState.skipped`)
+- [X] T016 [US2] Wire the skipped count: if `SyncResult.skipped` exists on the branch (#29 merged), save `len(result.skipped)`; otherwise save 0 and leave a note in the PR, in src/openrag/api/app.py
 
 ---
 
@@ -81,14 +81,14 @@ re-applies access rules to unchanged files.
 
 ### Tests (write first, must fail)
 
-- [ ] T017 [P] [US3] In tests/test_pgvector.py (integration): a new chunk table gets an empty state table; a leftover state table is emptied when the chunk table is created anew; an existing chunk table without a state table gets one created, and existing rows are untouched on a normal restart
-- [ ] T018 [P] [US3] In tests/test_api.py (integration): sync, drop the chunk table, restart, sync → all documents indexed and searchable
-- [ ] T019 [P] [US3] In tests/test_api.py (integration): two apps on the same database sync the same source at the same time → exactly one succeeds, the other gets 409 with "already in progress"; the stored cursor equals the successful sync's; a different source syncs in parallel. Run 20 times in a row before merge (Principle III)
-- [ ] T020 [P] [US3] In tests/test_api.py: instance A syncs; instance B (another app, same database) lists sources and continues from A's position (integration)
+- [X] T017 [P] [US3] In tests/test_pgvector.py (integration): a new chunk table gets an empty state table; a leftover state table is emptied when the chunk table is created anew; an existing chunk table without a state table gets one created, and existing rows are untouched on a normal restart
+- [X] T018 [P] [US3] In tests/test_api.py (integration): sync, drop the chunk table, restart, sync → all documents indexed and searchable
+- [X] T019 [P] [US3] In tests/test_api.py (integration): two apps on the same database sync the same source at the same time → exactly one succeeds, the other gets 409 with "already in progress"; the stored cursor equals the successful sync's; a different source syncs in parallel. Run 20 times in a row before merge (Principle III)
+- [X] T020 [P] [US3] In tests/test_api.py: instance A syncs; instance B (another app, same database) lists sources and continues from A's position (integration)
 
 ### Implementation
 
-- [ ] T021 [US3] Map `SyncInProgress` to `409 Conflict` with the contract's message in src/openrag/api/app.py; make T017–T020 pass (fixing T005/T006 as needed)
+- [X] T021 [US3] Map `SyncInProgress` to `409 Conflict` with the contract's message in src/openrag/api/app.py; make T017–T020 pass (fixing T005/T006 as needed)
 
 ---
 
