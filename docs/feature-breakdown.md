@@ -21,7 +21,7 @@ choices are in [`docs/adr/`](adr/README.md).
 |---|---|---|---|---|---|
 | 1 | [F1.1 Core model and connector SDK](#f11-core-model-and-connector-sdk) | ✅ | — | — | — |
 | 1 | [F1.2 Local files and Git connectors](#f12-local-files-and-git-connectors) | 🟡 | ~~[#17](https://github.com/iimranahmed/OpenRAG/issues/17)~~ ✅, ~~[#20](https://github.com/iimranahmed/OpenRAG/issues/20)~~ ✅, [#9](https://github.com/iimranahmed/OpenRAG/issues/9) | P1 | M |
-| 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | [#5](https://github.com/iimranahmed/OpenRAG/issues/5), [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
+| 1 | [F1.3 Ingestion pipeline and sync](#f13-ingestion-pipeline-and-sync) | 🟡 | ~~[#5](https://github.com/iimranahmed/OpenRAG/issues/5)~~ ✅, [#6](https://github.com/iimranahmed/OpenRAG/issues/6) | P1 | S, M |
 | 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), ~~[#22](https://github.com/iimranahmed/OpenRAG/issues/22)~~ ✅ | P2 | M, M |
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | ✅ | ~~[#3](https://github.com/iimranahmed/OpenRAG/issues/3)~~ ✅, [#30](https://github.com/iimranahmed/OpenRAG/issues/30) | P2 | M |
 | 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | ~~[#13](https://github.com/iimranahmed/OpenRAG/issues/13)~~ ✅, ~~[#21](https://github.com/iimranahmed/OpenRAG/issues/21)~~ ✅ | — | — |
@@ -73,7 +73,8 @@ nothing should be exposed beyond a developer machine without it.
 1. ~~**#17 Connector ACLs**~~ (done, ADR 0008) and ~~**#20 binary files in Git**~~
    (done, ADR 0009).
 2. ~~**#3 Answer generation**~~ (done, ADR 0010).
-3. **#5 Sync state + #6 deletions** (P1): makes indexes trustworthy over time.
+3. ~~**#5 Sync state**~~ (done, ADR 0011) + **#6 deletions** (P1): makes indexes
+   trustworthy over time.
 4. **#4 Authentication** (P0, L): required before any shared deployment.
 5. **#9 PDF/Office**, then **#7 Jira** and **#8 Confluence** (P1): first enterprise sources.
 6. **F3.2 Evaluation**: before tuning retrieval (#10, #15), so changes are measured.
@@ -112,7 +113,7 @@ nothing should be exposed beyond a developer machine without it.
 | Heading-aware chunking with breadcrumbs (`TextChunker`) | ✅ | |
 | Idempotent upserts; incremental sync with a cursor | ✅ | |
 | Embedders: offline hashing (dev), OpenAI-compatible API | ✅ | |
-| Sync cursors persisted across restarts (now in memory) | ⬜ | #5 |
+| Sync state persisted with the index across restarts | ✅ | #5 (spec 006) |
 | Remove chunks of documents deleted at the source | ⬜ | #6 |
 | Background / scheduled sync workers | ⬜ | _none yet_ |
 

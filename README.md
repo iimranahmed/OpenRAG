@@ -297,6 +297,7 @@ This is the API's developer page, not an end-user search UI; that is planned in
 
 # Through the API: sync a source from openrag.yaml, then search it
 curl -X POST localhost:8000/v1/sources/local-docs/sync
+curl localhost:8000/v1/sources    # last_sync: when each source was last synced, and counts
 curl -X POST localhost:8000/v1/search -H 'Content-Type: application/json' \
      -H 'X-OpenRAG-User: alice' -H 'X-OpenRAG-Groups: eng' \
      -d '{"query": "retry policy"}'
@@ -327,6 +328,8 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
   model check. OpenRAG keeps that record as a comment on the table's `embedding` column:
   don't change it. Syncing is safe to repeat:
   `docker compose -f deploy/docker-compose.yml exec postgres psql -U openrag -c 'DROP TABLE openrag_chunks'`
+  Dropping the table also makes OpenRAG forget where each source's last sync stopped, so
+  the next sync of every source is a full one.
 - Tables built before the ACL GIN indexes were dropped ([#26](https://github.com/iimranahmed/OpenRAG/issues/26))
   still carry `acl_users` / `acl_groups` indexes that no query uses. They are harmless
   and left in place; to reclaim the space, drop them by hand
@@ -350,10 +353,11 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | In-memory keyword (BM25) and vector stores for dev/tests | ✅ |
 | API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
 | **Answer generation** (`/v1/query`): cited answers from Claude or any OpenAI-compatible model, permission-aware | ✅ |
+| Sync state kept with the index: restarts continue where the last sync stopped | ✅ |
 | OpenSearch keyword store, reranking, streaming answers, SSO | 🚧 planned |
 
 > In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
-> headers, and sync progress is kept in memory (a restart re-syncs everything, idempotently).
+> headers.
 > **Do not expose this to untrusted networks.**
 
 ---
@@ -516,7 +520,7 @@ operator action (it will be limited to operators once real authentication lands,
 | `POST` | `/v1/search` | Retrieval only; returns ranked chunks |
 | `GET` | `/v1/sources` | List configured sources and sync status |
 | `POST` | `/v1/sources` | Register a new source |
-| `POST` | `/v1/sources/{id}/sync` | Trigger a sync |
+| `POST` | `/v1/sources/{id}/sync` | Trigger a sync (`409` if that source is already syncing) |
 | `DELETE` | `/v1/sources/{id}` | Remove a source and its indexed data |
 | `GET` | `/v1/documents/{id}` | Fetch a document and its chunks (the caller's visible chunks; 404 if unknown or hidden) |
 | `POST` | `/v1/feedback` | Submit answer feedback (👍 / 👎, corrections) |
