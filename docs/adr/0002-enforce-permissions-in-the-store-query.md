@@ -37,6 +37,13 @@ Connectors are responsible for mirroring source permissions into the `ACL`.
   `X-OpenRAG-User` / `X-OpenRAG-Groups` headers, which are not authentication
   ([#4](https://github.com/iimranahmed/OpenRAG/issues/4) adds real auth).
 - Filtering after the HNSW scan affects result counts (see ADR 0001).
+- The ACL columns are **not** indexed: a GIN index on `acl_users` or `acl_groups` is
+  never used behind this predicate (the planner's choice is a sequential scan or an
+  HNSW scan with the predicate as a filter, measured on 20k rows in
+  [#26](https://github.com/iimranahmed/OpenRAG/issues/26), see
+  [spec 007](../../specs/007-drop-unused-acl-indexes/research.md)). They were dropped
+  rather than kept for write cost. Re-add one only with a measurement showing a plan
+  that uses it.
 - A connector that sets the wrong ACL defeats this design. The `files` and `git`
   connectors used to mark everything public ([#17](https://github.com/iimranahmed/OpenRAG/issues/17));
   they now take access from required per-source settings, see
