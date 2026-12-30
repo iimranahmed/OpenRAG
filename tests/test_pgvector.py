@@ -670,7 +670,11 @@ async def test_members_get_the_same_results_as_when_public(two_sources, mode) ->
         finally:
             await s.close()
             async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-                await conn.execute(sql.SQL("DROP TABLE {}").format(sql.Identifier(table)))
+                await conn.execute(
+                    sql.SQL("DROP TABLE {}, {}").format(
+                        sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                    )
+                )
     assert results[0] == results[1] and results[0]
 
 
