@@ -537,7 +537,7 @@ def test_sources_show_the_last_sync(docs_dir: Path, pg_table: str, backend: str)
         assert (last["documents"], last["chunks"], last["skipped"]) == (
             result["documents"],
             result["chunks"],
-            len(result.get("skipped", [])),
+            result.get("skipped_count", 0),
         )
         assert datetime.fromisoformat(last["at"]).tzinfo is not None
         assert docs["cursor"] == result["cursor"]

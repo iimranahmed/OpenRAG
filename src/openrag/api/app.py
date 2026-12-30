@@ -176,7 +176,9 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                         cursor=result.cursor,
                         documents=result.documents,
                         chunks=result.chunks,
-                        skipped=len(getattr(result, "skipped", ())),  # SyncResult.skipped: #29
+                        skipped=getattr(
+                            result, "skipped_count", 0
+                        ),  # SyncResult.skipped_count: #29
                     )
                 )
         except NotImplementedError as exc:
