@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
@@ -11,6 +12,10 @@ from openrag.core.config import LLMConfig
 from openrag.generation.errors import LLMIncomplete, LLMNotConfigured, LLMTimeout, LLMUnavailable
 
 log = logging.getLogger(__name__)
+
+# Retried like the Anthropic SDK does, up to llm.max_retries times (review of #31).
+_RETRY_STATUSES = frozenset({408, 409, 429})
+_MAX_BACKOFF = 8.0
 
 
 class OpenAICompatibleLLM:
@@ -44,14 +49,7 @@ class OpenAICompatibleLLM:
         }
         if self.config.send_temperature:
             body["temperature"] = self.config.temperature
-        try:
-            response = await self._client.post("/chat/completions", json=body)
-        except httpx.TimeoutException as exc:
-            log.warning("LLM request to %s timed out", self.config.base_url)
-            raise LLMTimeout("The language model did not respond in time") from exc
-        except httpx.RequestError as exc:
-            log.warning("LLM provider at %s unreachable: %s", self.config.base_url, exc)
-            raise LLMUnavailable("The language model provider could not be reached") from exc
+        response = await self._post(body)
         if response.status_code >= 400:
             log.warning("LLM provider error %s: %s", response.status_code, response.text[:500])
         if response.status_code in (401, 403):
@@ -69,14 +67,47 @@ class OpenAICompatibleLLM:
         except (ValueError, KeyError, IndexError, TypeError):
             raise LLMUnavailable("The language model provider sent an unexpected reply") from None
         finish = choice.get("finish_reason")
-        if finish == "length" or not text.strip():
+        # Only "stop" means finished; some compatible servers leave the field out.
+        if finish not in ("stop", None) or not text.strip():
             log.warning("LLM reply incomplete: finish_reason=%s, %d characters", finish, len(text))
-            raise LLMIncomplete(
-                "The answer was cut off before it finished; raise llm.max_tokens and retry"
-                if finish == "length"
-                else "The language model returned an empty answer; try again"
-            )
+            if finish == "length":
+                message = (
+                    "The answer was cut off before it finished; raise llm.max_tokens and retry"
+                )
+            elif finish == "content_filter":
+                message = "The provider's content filter stopped the answer before it finished"
+            elif finish not in ("stop", None):
+                message = "The language model stopped before it finished; try again"
+            else:
+                message = "The language model returned an empty answer; try again"
+            raise LLMIncomplete(message)
         return text
+
+    async def _post(self, body: dict[str, object]) -> httpx.Response:
+        """POST the request, retrying timeouts, connection errors and busy or failed
+        responses up to ``llm.max_retries`` times with exponential backoff."""
+        retries = self.config.max_retries
+        for attempt in range(retries + 1):
+            last = attempt == retries
+            try:
+                response = await self._client.post("/chat/completions", json=body)
+            except httpx.TimeoutException as exc:
+                log.warning("LLM request to %s timed out", self.config.base_url)
+                if last:
+                    raise LLMTimeout("The language model did not respond in time") from exc
+            except httpx.RequestError as exc:
+                log.warning("LLM provider at %s unreachable: %s", self.config.base_url, exc)
+                if last:
+                    raise LLMUnavailable(
+                        "The language model provider could not be reached"
+                    ) from exc
+            else:
+                code = response.status_code
+                if last or not (code in _RETRY_STATUSES or code >= 500):
+                    return response
+                log.warning("LLM provider error %s; retrying", code)
+            await asyncio.sleep(min(0.5 * 2**attempt, _MAX_BACKOFF))
+        raise AssertionError("unreachable")  # the last attempt returns or raises
 
     async def close(self) -> None:
         await self._client.aclose()

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
+_FINISHED = frozenset({"end_turn", "stop_sequence"})  # stop reasons of a whole answer
 _NOT_CONFIGURED = "Language model not configured: set ANTHROPIC_API_KEY (or run `ant auth login`)"
 _BUSY_STATUSES = {429, 503, 529}
 
@@ -99,18 +100,27 @@ class AnthropicLLM:
         if response.stop_reason == "refusal":
             raise LLMRefused("The language model declined to answer this question.")
         text = "".join(block.text for block in response.content if block.type == "text")
-        if response.stop_reason == "max_tokens" or not text.strip():
-            # Never present a cut-off or empty reply as an answer (review of #31).
+        stop = response.stop_reason
+        if stop not in _FINISHED or not text.strip():
+            # Never present a cut-off or empty reply as an answer (review of #31). Only
+            # the reasons known to mean "finished" pass, so a new reason can't slip by.
             log.warning(
-                "Anthropic reply incomplete: stop_reason=%s, %d characters",
-                response.stop_reason,
-                len(text),
+                "Anthropic reply incomplete: stop_reason=%s, %d characters", stop, len(text)
             )
-            raise LLMIncomplete(
-                "The answer was cut off before it finished; raise llm.max_tokens and retry"
-                if response.stop_reason == "max_tokens"
-                else "The language model returned an empty answer; try again"
-            )
+            if stop == "max_tokens":
+                message = (
+                    "The answer was cut off before it finished; raise llm.max_tokens and retry"
+                )
+            elif stop == "model_context_window_exceeded":
+                message = (
+                    "The answer was cut off: the question and passages are too long for "
+                    "the model; ask a narrower question or retrieve fewer passages"
+                )
+            elif stop not in _FINISHED:
+                message = "The language model stopped before it finished; try again"
+            else:
+                message = "The language model returned an empty answer; try again"
+            raise LLMIncomplete(message)
         return text
 
     async def close(self) -> None:
