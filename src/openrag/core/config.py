@@ -81,6 +81,15 @@ class StoreConfig(BaseModel):
     text_search_config: str = "english"
 
 
+class RerankerConfig(ModelConfig):
+    """A cross-encoder reranker behind an OpenAI-compatible /rerank endpoint (spec 009)."""
+
+    provider: str = "openai"  # only "openai" (any OpenAI-compatible /rerank) is implemented
+    model: str = "bge-reranker-v2-m3"
+    base_url: str = "https://api.openai.com/v1"
+    api_key_env: str = "OPENAI_API_KEY"  # "" for a local server that needs no key
+
+
 class RetrievalConfig(BaseModel):
     top_k: int = 50
     rerank_top_k: int = 8
@@ -177,7 +186,7 @@ class OpenRAGConfig(BaseModel):
     llm: LLMConfig = LLMConfig()
     generation: GenerationConfig = GenerationConfig()
     embeddings: EmbeddingConfig = EmbeddingConfig()
-    reranker: ModelConfig | None = None
+    reranker: RerankerConfig | None = None
     vector_store: StoreConfig = StoreConfig(type="memory")
     keyword_store: StoreConfig = StoreConfig(type="memory")
     graph_store: StoreConfig = StoreConfig(type="neo4j", enabled=False)

@@ -349,12 +349,13 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | **pgvector store**: HNSW cosine index, ACL filter in SQL, idempotent upserts | ✅ |
 | **Postgres full-text search** on the same table (stemming, heading boost, ACL in SQL) | ✅ |
 | Hybrid search: keyword + vector fused with Reciprocal Rank Fusion | ✅ |
+| Optional reranker after fusion (OpenAI-compatible `/rerank`, off by default) | ✅ |
 | Embeddings: any OpenAI-compatible API, or an offline hashing embedder for dev | ✅ |
 | In-memory keyword (BM25) and vector stores for dev/tests | ✅ |
 | API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
 | **Answer generation** (`/v1/query`): cited answers from Claude or any OpenAI-compatible model, permission-aware | ✅ |
 | Sync state kept with the index: restarts continue where the last sync stopped | ✅ |
-| OpenSearch keyword store, reranking, streaming answers, SSO | 🚧 planned |
+| OpenSearch keyword store, streaming answers, SSO | 🚧 planned |
 
 > In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
 > headers.
@@ -378,9 +379,11 @@ embeddings:
   dimensions: 3072
   batch_size: 128
 
-reranker:
-  provider: local
-  model: bge-reranker-v2-m3
+# reranker:                      # optional, off unless set; any OpenAI-compatible /rerank
+#   provider: openai
+#   model: bge-reranker-v2-m3
+#   base_url: http://localhost:8080/v1
+#   api_key_env: ""
 
 vector_store:
   type: pgvector                 # pgvector | memory (qdrant, weaviate, milvus planned)

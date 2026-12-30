@@ -65,7 +65,8 @@ introduce a chunk it was not given because it returns indices into the input lis
 - `rerank_top_k` larger than the candidate count → the reranker sees all candidates;
   the cap is the smaller of the two.
 - Reranker error → `RerankError` (an exception with a clear message naming the
-  reranker/endpoint); the API surfaces it as an error, not a partial list.
+  reranker/endpoint); `POST /v1/search` maps it to **502** with the message as
+  `detail`, not a partial list and not a bare 500.
 - Fewer results than `rerank_top_k` → return what the reranker returned.
 
 ## R6. How it is tested (FR-006)
