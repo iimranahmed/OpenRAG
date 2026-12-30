@@ -893,7 +893,8 @@ async def _table():  # type: ignore[no-untyped-def]
         yield name
     finally:
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(name)))
+            for t in (name, f"{name}_sync_state"):
+                await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(t)))
 
 
 async def _embedding_comment(table: str) -> str | None:
@@ -1056,7 +1057,11 @@ def test_failed_resync_leaves_indexed_rows_untouched(tmp_path) -> None:  # type:
             assert rows() == before and len(before) == 2
     finally:
         with connect(PG_URL, autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_git_repo_with_binary_files_syncs_and_text_is_searchable(store, tmp_path) -> None:  # type: ignore[no-untyped-def]
