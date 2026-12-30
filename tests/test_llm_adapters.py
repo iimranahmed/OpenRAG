@@ -298,3 +298,122 @@ async def test_openai_errors_are_logged(
     with pytest.raises(LLMUnavailable):
         await llm.complete("s", "p")
     assert any("404" in r.getMessage() and "llama9" in r.getMessage() for r in caplog.records)
+
+
+# --- Tushar's re-review of #31: every way a reply can be cut off; OpenAI retries
+
+
+@pytest.mark.parametrize(
+    ("stop", "match"),
+    [
+        ("max_tokens", "raise llm.max_tokens"),
+        ("model_context_window_exceeded", "too long for the model"),
+        ("pause_turn", "stopped before it finished"),  # any reason not known to mean "done"
+        ("some_future_reason", "stopped before it finished"),
+    ],
+)
+async def test_anthropic_only_finished_stop_reasons_are_answers(stop: str, match: str) -> None:
+    from openrag.generation.errors import LLMIncomplete
+
+    llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(message("Half", stop=stop))))
+    with pytest.raises(LLMIncomplete, match=match):
+        await llm.complete("s", "p")
+
+
+@pytest.mark.parametrize("stop", ["end_turn", "stop_sequence"])
+async def test_anthropic_finished_stop_reasons_return_the_text(stop: str) -> None:
+    llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(message("Done.", stop=stop))))
+    assert await llm.complete("s", "p") == "Done."
+
+
+@pytest.mark.parametrize(
+    ("finish", "match"),
+    [
+        ("length", "raise llm.max_tokens"),
+        ("content_filter", "content filter"),
+        ("tool_calls", "stopped before it finished"),
+    ],
+)
+async def test_openai_only_finished_replies_are_answers(
+    monkeypatch: pytest.MonkeyPatch, finish: str, match: str
+) -> None:
+    from openrag.generation.errors import LLMIncomplete
+
+    choice = {"message": {"content": "Half"}, "finish_reason": finish}
+    llm = openai_llm(lambda r: httpx.Response(200, json={"choices": [choice]}), monkeypatch)
+    with pytest.raises(LLMIncomplete, match=match):
+        await llm.complete("s", "p")
+
+
+async def test_openai_missing_finish_reason_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some OpenAI-compatible servers leave finish_reason out of a finished reply."""
+    llm = openai_llm(
+        lambda r: httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}),
+        monkeypatch,
+    )
+    assert await llm.complete("s", "p") == "ok"
+
+
+def _flaky(failures: list[Any]):  # type: ignore[no-untyped-def]
+    """A handler that fails with each item of ``failures`` in turn, then answers."""
+    calls: list[int] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) <= len(failures):
+            f = failures[len(calls) - 1]
+            if isinstance(f, int):
+                return httpx.Response(f, json={"error": "x"})
+            raise f(r)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    return handler, calls
+
+
+def _openai(handler, monkeypatch, retries: int):  # type: ignore[no-untyped-def]
+    from openrag.generation import llm_openai
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr(llm_openai.asyncio, "sleep", no_sleep)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    cfg = LLMConfig(
+        provider="openai", model="m", base_url="http://llm.local/v1", max_retries=retries
+    )
+    return OpenAICompatibleLLM(cfg, transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        503,
+        429,
+        500,
+        lambda r: httpx.ConnectError("refused", request=r),
+        lambda r: httpx.ReadTimeout("slow", request=r),
+    ],
+)
+async def test_openai_retries_busy_and_failed_requests(
+    monkeypatch: pytest.MonkeyPatch, failure: Any
+) -> None:
+    handler, calls = _flaky([failure, failure, failure])
+    assert await _openai(handler, monkeypatch, retries=3).complete("s", "p") == "ok"
+    assert len(calls) == 4  # three failures, then the answer
+
+
+async def test_openai_gives_up_after_max_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    handler, calls = _flaky([503] * 10)
+    with pytest.raises(LLMUnavailable) as exc:
+        await _openai(handler, monkeypatch, retries=2).complete("s", "p")
+    assert exc.value.status == 503 and len(calls) == 3
+
+
+@pytest.mark.parametrize("status", [400, 401, 404])
+async def test_openai_does_not_retry_requests_that_would_fail_again(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    handler, calls = _flaky([status] * 10)
+    with pytest.raises((LLMUnavailable, LLMNotConfigured)):
+        await _openai(handler, monkeypatch, retries=3).complete("s", "p")
+    assert len(calls) == 1
