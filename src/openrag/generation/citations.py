@@ -10,11 +10,15 @@ from openrag.generation.prompt import NO_ANSWER, DocumentBlock
 
 NO_ANSWER_MESSAGE = "I couldn't find an answer to that in the sources available to you."
 
-_MARKER = re.compile(r"(\s*)\[(\d+(?:\s*,\s*\d+)*)\]")
+# Citations are numbered from 1, so [0] is never a marker (e.g. `items[0]` in prose).
+_MARKER = re.compile(r"(\s*)\[([1-9]\d*(?:\s*,\s*[1-9]\d*)*)\]")
 # Code is copied as is: `inline code` and ``` fenced blocks ``` never hold citations,
 # so `items[0]` survives (review of #31).
-_CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
-_NO_ANSWER_LEAD = re.compile(r"^[\s*_`]*" + NO_ANSWER + r"\b[\s*_`]*(?:[-:.,\u2013\u2014]|$)")
+_CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)  # only properly closed code counts
+# NO_ANSWER at the start, maybe emphasised, then the end, punctuation, "(" or a new line.
+_NO_ANSWER_LEAD = re.compile(
+    r"^[\s*_`]*" + NO_ANSWER + r"\b[*_`]*(?:\s*$|\s*[-:.,(\u2013\u2014]|[ \t]*\r?\n)"
+)
 
 
 def _is_no_answer(reply: str) -> bool:

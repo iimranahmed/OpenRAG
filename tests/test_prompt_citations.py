@@ -64,7 +64,7 @@ def test_reply_without_markers_keeps_text_and_cites_nothing() -> None:
 
 
 def test_only_invalid_markers_are_all_removed() -> None:
-    text, citations = finalize("Made up [3] and [0].", group_passages(HITS, {}))
+    text, citations = finalize("Made up [3] and [7].", group_passages(HITS, {}))
     assert (text, citations) == ("Made up and.", [])
 
 
@@ -126,3 +126,26 @@ def test_titles_cannot_break_out_of_the_document_tag() -> None:
     assert msg.count("</document>") == 1 and msg.count("</documents>") == 1
     line = next(ln for ln in msg.splitlines() if ln.startswith('<document index="1"'))
     assert "\n" not in line and "&lt;/document&gt;" in line and "&quot;EVIL&quot;" in line
+
+
+def test_unclosed_code_delimiters_are_treated_as_prose() -> None:
+    """Review of #31 (Abhishek): an unclosed fence or backtick must not hide later markers,
+    and an unmatched backtick must not let [0] be stripped from code-like text."""
+    docs = group_passages(HITS, {})
+    text, citations = finalize("See [1]. Also ```unclosed fence [2]", docs)
+    assert [c.id for c in citations] == [1, 2]
+    assert text.endswith("[2]")  # every marker left in the text has a citation
+    text2, citations2 = finalize("Use `items[0] to get the first one [1].", docs)
+    assert text2 == "Use `items[0] to get the first one [1]."  # [0] is never a citation
+    assert [c.id for c in citations2] == [1]
+
+
+def test_no_answer_with_parenthesis_or_new_line() -> None:
+    from openrag.generation.citations import NO_ANSWER_MESSAGE
+
+    docs = group_passages(HITS, {})
+    for reply in (
+        "NO_ANSWER (docs don't mention it)",
+        "NO_ANSWER\n\nThe documents do not cover this.",
+    ):
+        assert finalize(reply, docs) == (NO_ANSWER_MESSAGE, []), reply
