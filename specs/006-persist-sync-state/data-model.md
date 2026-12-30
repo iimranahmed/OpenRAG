@@ -1,0 +1,22 @@
+# Data Model: Persist Sync State Across Restarts
+
+## SyncState (per source, per index)
+| Field | Type | Rules |
+|---|---|---|
+| `source` | text, primary key | The configured source name. |
+| `cursor` | text, nullable | Opaque position returned by the connector (e.g. `<mtime>\|access=<fp>[\|retry=…]`). Null when the connector returns none. |
+| `synced_at` | timestamptz | When the last *successful* sync finished; database clock (R7). |
+| `documents` | int ≥ 0 | Documents processed by that sync. |
+| `chunks` | int ≥ 0 | Chunks written by that sync. |
+| `skipped` | int ≥ 0 | Files skipped by that sync (0 until #29 is wired in). |
+
+**Lifecycle**: absent (never synced) → written by each successful sync (upsert, replaces
+the row) → removed with all others when its index's chunk table is created anew (R2).
+A failed sync leaves the row unchanged.
+
+## Table: `<chunk table>_sync_state`
+Created with the chunk table (reset if left over), or on its own when missing next to an
+existing chunk table. Not altered at startup otherwise (Principle IV).
+
+## Lock (not stored)
+Advisory lock key `openrag:sync:<chunk table>:<source>`, held for one sync (R4).
