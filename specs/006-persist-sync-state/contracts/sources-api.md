@@ -1,0 +1,21 @@
+# Contract: Sources API changes
+
+## GET /v1/sources
+Each item gains `last_sync` (null when never synced, or when the index was rebuilt since):
+```json
+[
+  {"name": "docs", "type": "files", "cursor": "1767000000.0|access=3f2a…",
+   "last_sync": {"at": "2026-12-30T10:15:02.123456+00:00",
+                 "documents": 12, "chunks": 77, "skipped": 1}},
+  {"name": "repo", "type": "git", "cursor": null, "last_sync": null}
+]
+```
+`cursor` keeps its meaning and is now also present after a restart.
+
+## POST /v1/sources/{name}/sync[?full=true]
+- Unchanged response body (`SyncResult`).
+- Without `full`, continues from the stored position, also after a restart.
+- `full=true` ignores the stored position; the new one is stored afterwards.
+- **New `409 Conflict`** when a sync of the same source is already running (on any
+  instance sharing the index): `{"detail": "A sync of source 'docs' is already in progress"}`.
+- On any error (4xx/5xx) the stored position and `last_sync` are unchanged.
