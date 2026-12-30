@@ -41,6 +41,7 @@ X-OpenRAG-Groups: eng
 | 422 | model declined (after fallbacks) | The language model declined to answer this question. |
 | 502 | provider error or unreachable | The language model provider failed; try again. |
 | 502 | the answer was cut off (length limit) or empty | The answer was cut off before it finished; raise `llm.max_tokens` and retry. |
+| 502 | the model stopped early for another reason (context window full, content filter, …) | A message naming the reason, e.g. "The answer was cut off: the question and passages are too long for the model; …". |
 | 503 | no credentials, credentials rejected, or rate limited | Language model not configured: set `ANTHROPIC_API_KEY` (or run `ant auth login`) / provider busy. |
 | 504 | provider timeout | The language model did not respond in time. |
 
