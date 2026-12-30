@@ -21,7 +21,7 @@ class InMemoryVectorStore:
             self._chunks[c.id] = c.model_copy(update={"embedding": v})
 
     async def document_chunks(self, document_id: str, principal: Principal) -> list[Chunk]:
-        return sorted(
+        chunks = sorted(
             (
                 c
                 for c in self._chunks.values()
@@ -29,6 +29,8 @@ class InMemoryVectorStore:
             ),
             key=lambda c: (c.position, c.id),
         )
+        # Vectors are not returned to callers (same as search).
+        return [c.model_copy(update={"embedding": None}) for c in chunks]
 
     async def delete_document(self, document_id: str) -> None:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:

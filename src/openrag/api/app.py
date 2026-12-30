@@ -20,7 +20,7 @@ from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import OpenRAGConfig, load_config
 from openrag.core.interfaces import LLM
-from openrag.core.models import Answer, Principal, ScoredChunk
+from openrag.core.models import Answer, Chunk, Principal, ScoredChunk
 from openrag.generation.answerer import Answerer
 from openrag.generation.errors import (
     GenerationError,
@@ -47,6 +47,13 @@ class QueryRequest(BaseModel):
     ]
     sources: list[str] | None = None
     stream: bool = False
+
+
+class DocumentResponse(BaseModel):
+    """A document and its caller-visible chunks (spec 013)."""
+
+    id: str
+    chunks: list[Chunk]
 
 
 class SourceInfo(BaseModel):
@@ -139,10 +146,10 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         request.app.state.cursors[name] = result.cursor
         return result
 
-    @app.get("/v1/documents/{document_id:path}")
+    @app.get("/v1/documents/{document_id:path}", response_model=DocumentResponse)
     async def get_document(
         document_id: str, request: Request, who: Annotated[Principal, Depends(principal)]
-    ) -> dict[str, object]:
+    ) -> DocumentResponse:
         """A document and its chunks the caller may see (spec 013).
 
         404 when the id is unknown or nothing in it is visible to the caller — the same
@@ -156,7 +163,7 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                 break
         if not chunks:
             raise HTTPException(404, "Document not found")
-        return {"id": document_id, "chunks": [c.model_dump() for c in chunks]}
+        return DocumentResponse(id=document_id, chunks=chunks)
 
     @app.post("/v1/search")
     async def search(

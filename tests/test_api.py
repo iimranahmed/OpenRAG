@@ -335,6 +335,8 @@ def test_get_document_returns_chunks_in_order(tmp_path: Path) -> None:
         assert body["id"] == "docs:guide/setup.md"
         positions = [chunk["position"] for chunk in body["chunks"]]
         assert positions == sorted(positions) and len(positions) >= 2
+        # vectors are never returned to callers (review of #43)
+        assert all(chunk["embedding"] is None for chunk in body["chunks"])
 
 
 def test_get_document_unknown_id_is_404(tmp_path: Path) -> None:
