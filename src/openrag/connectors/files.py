@@ -58,25 +58,39 @@ class FilesConnector:
     def _paths(self) -> list[Path]:
         """Matching files. Paths or folders that can't be read are reported as
         ``unreadable`` instead of failing the sync (spec 002 FR-003/FR-004)."""
+        # Find locked folders first, by their permissions rather than by an error from
+        # is_file(): Python 3.14 returns False there instead of raising (review of #29).
+        locked: set[Path] = set()
+
+        def lock(path: Path, why: str) -> None:
+            if path != self.root and path not in locked:
+                locked.add(path)
+                self._skip(self._rel(path) + "/", "unreadable", f": {why}")
+
+        def report(err: OSError) -> None:  # folders that can't be listed at all
+            if err.filename:
+                lock(Path(err.filename), err.strerror or str(err))
+
+        for dirpath, dirnames, _ in os.walk(self.root, onerror=report):
+            for name in list(dirnames):
+                sub = Path(dirpath) / name
+                if not os.access(sub, os.R_OK | os.X_OK):  # e.g. 0o444: listable, not enterable
+                    lock(sub, "permission denied")
+                    dirnames.remove(name)
+
         seen: set[Path] = set()
         try:
             for pattern in self.include:
                 for p in self.root.glob(pattern):
+                    if any(parent in locked for parent in p.parents):
+                        continue  # already reported as a locked folder
                     try:
                         if p.is_file():
                             seen.add(p)
-                    except OSError as exc:  # e.g. inside a folder that can be listed, not entered
+                    except OSError as exc:
                         self._skip(self._rel(p), "unreadable", f": {exc.strerror or exc}")
         except PermissionError:  # the root itself (spec 004)
             raise SourceUnavailable(self.name, self.root, "cannot be read") from None
-
-        # Folders that can't be listed at all are silently skipped by glob(): find them.
-        def report(err: OSError) -> None:
-            if err.filename and Path(err.filename) != self.root:
-                self._skip(self._rel(Path(err.filename)) + "/", "unreadable", f": {err.strerror}")
-
-        for _ in os.walk(self.root, onerror=report):
-            pass
         return sorted(seen)
 
     def _retry_paths(self, since: str | None) -> set[str]:

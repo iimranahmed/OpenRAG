@@ -541,3 +541,32 @@ async def test_nul_far_into_a_large_file_is_still_detected(tmp_path: Path) -> No
     )
     assert [d.title async for d in conn.fetch()] == ["ok.md"]
     assert [(s.path, s.reason) for s in conn.skipped()] == [("big.txt", "binary")]
+
+
+@needs_non_root
+async def test_listable_but_not_enterable_folder_without_is_file_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #29 (Python 3.14): is_file() returns False instead of raising inside a
+    0o444 folder, so the folder must be detected by its permissions, not by an error."""
+    import os
+
+    (tmp_path / "locked").mkdir()
+    (tmp_path / "ok.md").write_text("fine")
+    (tmp_path / "locked" / "inside.md").write_text("hidden")
+    real_is_file = Path.is_file
+
+    def quiet_is_file(self: Path, *args, **kwargs) -> bool:  # type: ignore[no-untyped-def]
+        try:
+            return real_is_file(self, *args, **kwargs)
+        except OSError:
+            return False  # what Python 3.14 does
+
+    monkeypatch.setattr(Path, "is_file", quiet_is_file)
+    os.chmod(tmp_path / "locked", 0o444)
+    try:
+        conn = files_conn(tmp_path, public=True)
+        assert [d.title async for d in conn.fetch()] == ["ok.md"]
+        assert [(s.path, s.reason) for s in conn.skipped()] == [("locked/", "unreadable")]
+    finally:
+        os.chmod(tmp_path / "locked", 0o755)

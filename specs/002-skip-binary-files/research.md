@@ -70,6 +70,9 @@ No `NEEDS CLARIFICATION` items remained. Facts checked against `main` (80c3638).
   every sync whatever their mtime, until they can be read. Listing errors are handled
   per path; a name that isn't valid UTF-8 is reported as `unreadable`. Files are read in
   1 MB chunks so a large binary is dropped at its first NUL byte.
+- Locked folders are found by their permissions while walking the tree (`os.access`
+  read + enter), not by `is_file()` raising: Python 3.14 returns False there instead
+  (found by @abhinickz; verified on 3.14.11).
 - **Rationale**: avoids re-reporting the same images on every sync while still retrying
   files that may become readable. The access fingerprint (spec 001) is unchanged.
 
