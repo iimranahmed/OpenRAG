@@ -23,6 +23,7 @@ class GitConnector(FilesConnector):
     def __init__(self, config: SourceConfig) -> None:
         config.options.setdefault("include", ["**/*"])
         super().__init__(config)
+        self._tracked_dirs: set[Path] = set()
 
     def _paths(self) -> list[Path]:
         try:
@@ -45,4 +46,9 @@ class GitConnector(FilesConnector):
         # Bytes, decoded like file system names, so a name that isn't valid UTF-8 can't
         # fail the whole sync (spec 002 FR-004); fetch() reports it instead.
         tracked = {self.root / os.fsdecode(p) for p in out.split(b"\0") if p}
+        # Only folders holding tracked files are walked and reported (review of #29).
+        self._tracked_dirs = {d for p in tracked for d in p.parents}
         return [p for p in super()._paths() if p in tracked]
+
+    def _covers(self, folder: Path) -> bool:
+        return folder in self._tracked_dirs and super()._covers(folder)

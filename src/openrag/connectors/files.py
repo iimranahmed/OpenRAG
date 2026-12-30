@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fnmatch
 import json
 import logging
 import mimetypes
@@ -24,6 +25,25 @@ _ACCESS_TAG = "|access="
 _RETRY_TAG = "|retry="
 _MAX_RETRY = 1000  # paths remembered for retry in the cursor
 _CHUNK = 1 << 20  # read files in 1 MB chunks so a large binary is dropped early
+
+
+def _could_contain(folder: tuple[str, ...], pattern: str) -> bool:
+    """Whether a file inside ``folder`` (path parts relative to the root) could match
+    the glob ``pattern``. Used to report only locked folders the source covers.
+
+    Matching ignores case, so a doubtful folder is reported rather than hidden.
+    """
+
+    def match(d: tuple[str, ...], p: tuple[str, ...]) -> bool:
+        if not d:
+            return bool(p)  # something is left to match inside the folder
+        if not p:
+            return False
+        if p[0] == "**":
+            return match(d, p[1:]) or match(d[1:], p)
+        return fnmatch.fnmatch(d[0].lower(), p[0].lower()) and match(d[1:], p[1:])
+
+    return match(folder, tuple(x for x in pattern.split("/") if x not in ("", ".")))
 
 
 @register(SourceType.FILES)
@@ -55,6 +75,11 @@ class FilesConnector:
     def _rel(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
 
+    def _covers(self, folder: Path) -> bool:
+        """Whether the source could include files inside ``folder``."""
+        parts = folder.relative_to(self.root).parts
+        return any(_could_contain(parts, pattern) for pattern in self.include)
+
     def _paths(self) -> list[Path]:
         """Matching files. Paths or folders that can't be read are reported as
         ``unreadable`` instead of failing the sync (spec 002 FR-003/FR-004)."""
@@ -74,7 +99,9 @@ class FilesConnector:
         for dirpath, dirnames, _ in os.walk(self.root, onerror=report):
             for name in list(dirnames):
                 sub = Path(dirpath) / name
-                if not os.access(sub, os.R_OK | os.X_OK):  # e.g. 0o444: listable, not enterable
+                if not self._covers(sub):  # outside the source: not walked, not reported
+                    dirnames.remove(name)
+                elif not os.access(sub, os.R_OK | os.X_OK):  # e.g. 0o444: not enterable
                     lock(sub, "permission denied")
                     dirnames.remove(name)
 
@@ -120,6 +147,8 @@ class FilesConnector:
         return float(mtime)
 
     def _skip(self, rel: str, reason: Literal["binary", "unreadable"], detail: str = "") -> None:
+        # A name that isn't valid UTF-8 can't be written as JSON: show it with U+FFFD.
+        rel = rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
         self._skipped.append(SkippedFile(path=rel, reason=reason))
         log.warning("source %s: skipped %s (%s)%s", self.name, rel, reason, detail)
 
@@ -146,8 +175,7 @@ class FilesConnector:
             try:
                 rel.encode("utf-8")
             except UnicodeEncodeError:  # name isn't valid UTF-8: can't be stored or shown
-                shown = rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-                self._skip(shown, "unreadable", ": file name is not valid UTF-8")
+                self._skip(rel, "unreadable", ": file name is not valid UTF-8")
                 continue
             # One bad file never fails the sync (spec 002 FR-003/FR-004, research R3).
             try:
