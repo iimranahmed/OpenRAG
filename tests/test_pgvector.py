@@ -1203,3 +1203,51 @@ async def test_document_chunks_filters_by_acl_and_orders_by_position(store) -> N
     member = Principal(user_id="carol", groups={"payments"})
     assert [c.content for c in await store.document_chunks("docs:secret", member)] == ["secret"]
     assert await store.document_chunks("docs:missing", bob) == []
+
+
+async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
+    """Spec 006 R2 / FR-004: a new index starts with no positions; a restart keeps them."""
+    from psycopg import AsyncConnection, sql
+
+    from openrag.core.interfaces import SyncState
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    table = f"test_state_{uuid.uuid4().hex[:8]}"
+    state_table = f"{table}_sync_state"
+
+    def new_store() -> PgVectorStore:
+        return PgVectorStore(PG_URL, HashEmbedder(dimensions=16), table=table, max_pool_size=2)
+
+    async def drop(name: str) -> None:
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(name)))
+
+    try:
+        s = new_store()
+        await s.open()
+        assert await s.sync_state().all() == {}  # created with the chunk table
+        await s.sync_state().save(SyncState(source="docs", cursor="42"))
+        await s.close()
+
+        s = new_store()  # normal restart: rows untouched
+        await s.open()
+        assert (await s.sync_state().get("docs")).cursor == "42"  # type: ignore[union-attr]
+        await s.close()
+
+        await drop(table)  # rebuild: drop the chunk table only
+        s = new_store()
+        await s.open()
+        assert await s.sync_state().all() == {}  # the leftover state was reset
+        await s.close()
+
+        await drop(state_table)  # existing chunk table without a state table
+        s = new_store()
+        await s.open()
+        assert await s.sync_state().all() == {}
+        await s.sync_state().save(SyncState(source="docs", cursor="7"))
+        assert (await s.sync_state().get("docs")).cursor == "7"  # type: ignore[union-attr]
+        await s.close()
+    finally:
+        await drop(table)
+        await drop(state_table)

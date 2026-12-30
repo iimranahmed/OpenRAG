@@ -515,3 +515,109 @@ def test_in_memory_keyword_store_means_a_full_sync_after_restart(
         everything = first.post("/v1/sources/docs/sync").json()["documents"]
     with pg_app(pg_table, [files_source(docs_dir)], keyword="memory") as second:
         assert second.post("/v1/sources/docs/sync").json()["documents"] == everything
+
+
+@pytest.mark.parametrize("backend", ["memory", pytest.param("pgvector", marks=needs_pg)])
+def test_sources_show_the_last_sync(docs_dir: Path, pg_table: str, backend: str) -> None:
+    """US2: time and counts of the last successful sync; null when never synced."""
+    from datetime import datetime
+
+    def app(sources: list[SourceConfig]) -> TestClient:
+        if backend == "pgvector":
+            return pg_app(pg_table, sources)
+        return TestClient(create_app(OpenRAGConfig(sources=sources)))
+
+    sources = [files_source(docs_dir), files_source(docs_dir, name="later")]
+    with app(sources) as c:
+        listed = {s["name"]: s for s in c.get("/v1/sources").json()}
+        assert listed["docs"]["last_sync"] is None and listed["later"]["last_sync"] is None
+        result = c.post("/v1/sources/docs/sync").json()
+        docs = next(s for s in c.get("/v1/sources").json() if s["name"] == "docs")
+        last = docs["last_sync"]
+        assert (last["documents"], last["chunks"], last["skipped"]) == (
+            result["documents"],
+            result["chunks"],
+            len(result.get("skipped", [])),
+        )
+        assert datetime.fromisoformat(last["at"]).tzinfo is not None
+        assert docs["cursor"] == result["cursor"]
+    if backend == "pgvector":
+        with app(sources[:1]) as restarted:  # "later" removed from the config: not listed
+            listed = restarted.get("/v1/sources").json()
+            assert [s["name"] for s in listed] == ["docs"]
+            assert listed[0]["last_sync"] == last
+
+
+def drop_chunk_table(table: str) -> None:
+    import psycopg
+    from psycopg import sql
+
+    assert PG_URL
+    with psycopg.connect(PG_URL, autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP TABLE {}").format(sql.Identifier(table)))
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_rebuilt_index_is_fully_synced(docs_dir: Path, pg_table: str, _: int) -> None:
+    """US3 / SC-002: drop the table (ADR 0005's fix), restart, sync: nothing is skipped."""
+    with pg_app(pg_table, [files_source(docs_dir)]) as first:
+        everything = first.post("/v1/sources/docs/sync").json()["documents"]
+    drop_chunk_table(pg_table)
+    with pg_app(pg_table, [files_source(docs_dir)]) as rebuilt:
+        assert rebuilt.get("/v1/sources").json()[0]["last_sync"] is None
+        assert rebuilt.post("/v1/sources/docs/sync").json()["documents"] == everything
+        assert rebuilt.post("/v1/search", json={"query": "exponential backoff"}).json()
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_one_sync_per_source_across_instances(
+    docs_dir: Path, tmp_path: Path, pg_table: str, monkeypatch: pytest.MonkeyPatch, _: int
+) -> None:
+    """US3 / FR-005 / SC-003: two instances, same source at once → one 409; others run."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    import openrag.api.app as api
+
+    real_ingest = api.ingest
+
+    async def slow_ingest(*args: object, **kwargs: object) -> object:
+        await asyncio.sleep(0.5)  # keeps the lock held long enough to overlap
+        return await real_ingest(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(api, "ingest", slow_ingest)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "note.md").write_text("another source")
+    sources = [files_source(docs_dir), files_source(other, name="other")]
+    with pg_app(pg_table, sources) as a, pg_app(pg_table, sources) as b:
+        with ThreadPoolExecutor(3) as pool:
+            jobs = [
+                pool.submit(a.post, "/v1/sources/docs/sync"),
+                pool.submit(b.post, "/v1/sources/docs/sync"),
+                pool.submit(b.post, "/v1/sources/other/sync"),
+            ]
+            first, second, parallel = (j.result() for j in jobs)
+        codes = sorted([first.status_code, second.status_code])
+        assert codes == [200, 409], (first.text, second.text)
+        refused = first if first.status_code == 409 else second
+        assert "already in progress" in refused.json()["detail"]
+        assert parallel.status_code == 200  # a different source isn't blocked
+        winner = first if first.status_code == 200 else second
+        stored = {s["name"]: s for s in a.get("/v1/sources").json()}
+        assert stored["docs"]["cursor"] == winner.json()["cursor"]
+        assert b.post("/v1/sources/docs/sync").status_code == 200  # lock released
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_instances_share_the_stored_position(docs_dir: Path, pg_table: str, _: int) -> None:
+    """US3: what instance A stored is what instance B lists and continues from."""
+    with (
+        pg_app(pg_table, [files_source(docs_dir)]) as a,
+        pg_app(pg_table, [files_source(docs_dir)]) as b,
+    ):
+        result = a.post("/v1/sources/docs/sync").json()
+        listed = b.get("/v1/sources").json()[0]
+        assert listed["cursor"] == result["cursor"]
+        assert listed["last_sync"]["documents"] == result["documents"]
+        assert b.post("/v1/sources/docs/sync").json()["documents"] == 0

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -19,7 +20,7 @@ from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import OpenRAGConfig, load_config
-from openrag.core.interfaces import LLM, SyncState, SyncStateStore
+from openrag.core.interfaces import LLM, SyncInProgress, SyncState, SyncStateStore
 from openrag.core.models import Answer, Chunk, Principal, ScoredChunk
 from openrag.generation.answerer import Answerer
 from openrag.generation.errors import (
@@ -56,10 +57,20 @@ class DocumentResponse(BaseModel):
     chunks: list[Chunk]
 
 
+class LastSync(BaseModel):
+    """The last successful sync of a source (spec 006, contracts/sources-api.md)."""
+
+    at: datetime
+    documents: int
+    chunks: int
+    skipped: int
+
+
 class SourceInfo(BaseModel):
     name: str
     type: str
     cursor: str | None = None
+    last_sync: LastSync | None = None  # None: never synced, or the index was rebuilt since
 
 
 def principal(
@@ -132,7 +143,18 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         out = []
         for s in cfg(request).sources:
             st = stored.get(s.name)
-            out.append(SourceInfo(name=s.name, type=s.type, cursor=st.cursor if st else None))
+            last = (
+                LastSync(
+                    at=st.synced_at, documents=st.documents, chunks=st.chunks, skipped=st.skipped
+                )
+                if st and st.synced_at
+                else None
+            )
+            out.append(
+                SourceInfo(
+                    name=s.name, type=s.type, cursor=st.cursor if st else None, last_sync=last
+                )
+            )
         return out
 
     @app.post("/v1/sources/{name}/sync")
@@ -161,6 +183,8 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             raise HTTPException(501, str(exc)) from exc
         except SourceUnavailable as exc:  # spec 004: say what to fix; state stays as it was
             raise HTTPException(409, str(exc)) from None
+        except SyncInProgress as exc:
+            raise HTTPException(409, f"A sync of source '{name}' is already in progress") from exc
         return result
 
     @app.get("/v1/documents/{document_id:path}", response_model=DocumentResponse)
