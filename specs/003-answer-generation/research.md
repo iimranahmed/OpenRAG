@@ -31,9 +31,11 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
   `client.beta.messages.create(model=…, max_tokens=…, system=SYSTEM, messages=[{"role":
   "user", "content": prompt}], output_config={"effort": …}, betas=
   ["server-side-fallback-2026-07-01"], fallbacks="default")`. Read only `text` blocks;
-  check `stop_reason` first (`refusal` → `LLMRefused`; `max_tokens`, or an empty reply →
-  `LLMIncomplete`, logged, 502: a cut-off answer is never returned as complete; revised
-  after review of #31).
+  check `stop_reason` first (`refusal` → `LLMRefused`; any reason other than `end_turn`
+  or `stop_sequence`, such as `max_tokens` or `model_context_window_exceeded`, or an
+  empty reply → `LLMIncomplete`, logged, 502: a cut-off answer is never returned as
+  complete, and a stop reason added later can't slip through; revised after reviews of
+  #31).
 - **Facts that shape it**:
   - **Model**: keep the configured default `claude-sonnet-5-5` (existing config; the
     reference says keep an existing ID). Newer `claude-sonnet-5-6` and the reference's
@@ -75,7 +77,11 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
   `ModelConfig` gains `base_url`, `api_key_env`, `timeout_seconds`, `max_retries`,
   `effort`, `fallbacks`, `max_tokens` (only relevant fields used per provider).
   Errors: 401/403 → `LLMNotConfigured`; timeout → `LLMTimeout`; other HTTP/connection
-  errors → `LLMUnavailable`.
+  errors → `LLMUnavailable`. Retries follow the Anthropic SDK: timeouts, connection
+  errors and 408/409/429/5xx are retried up to `llm.max_retries` times with exponential
+  backoff (0.5 s, doubling, at most 8 s). A reply is an answer only if `finish_reason`
+  is `stop` (or absent, as some compatible servers send); `length`, `content_filter` or
+  anything else → `LLMIncomplete` (review of #31).
 - **Rationale**: mirrors `OpenAICompatibleEmbedder`; no new dependency.
 
 ## R4. Prompt and citation format (FR-005, FR-006, FR-008; US1, US3)
@@ -88,7 +94,10 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
   later markers are still checked); `[0]` is never a citation (numbering starts at 1);
   `NO_ANSWER` followed by `(` or a new line is also recognised (follow-ups from
   @abhinickz). A list mixing 0 with valid numbers (`[1,0]`) is a citation list whose 0
-  is dropped; only all-zero lists stay as text.
+  is dropped; only all-zero lists stay as text. Second review: `~~~` fences and
+  ``double-backtick`` code are code too; `NO_ANSWER` is also recognised wrapped in
+  underscores or quotes, or alone on the last line after an explanation; a reply left
+  empty once invalid markers are removed (e.g. just `[9]`) is no answer.
 
 - **Decision**:
   - Passages are grouped **by document**; documents are numbered 1..k in ranking order
