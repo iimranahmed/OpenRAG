@@ -482,7 +482,9 @@ sync when:
   [#9](https://github.com/iimranahmed/OpenRAG/issues/9)), judged by content, not name;
 - it is **unreadable** (no permission, a folder that can't be entered, deleted mid-sync).
   It is checked again on every later sync until it can be read, even if nothing about the
-  file changed (fixing permissions doesn't change a file's date).
+  file changed (fixing permissions doesn't change a file's date). A locked folder is
+  reported only if the source could include files from it: one that `include` can't
+  reach, or (for git) one with no tracked files, is left out.
 
 Every skip is reported. The sync result has `skipped_count` and a `skipped` list
 (first 50, each with `path` and `reason`), and the API log has one line per file:

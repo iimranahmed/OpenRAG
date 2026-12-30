@@ -20,12 +20,15 @@ Additive change: existing fields are unchanged.
 
 - `skipped` lists at most 50 entries; `skipped_count` is always the full total.
 - `reason` is `binary` or `unreadable`. A folder that can't be listed or entered is
-  reported once, with a trailing `/` (e.g. `{"path": "private/", "reason": "unreadable"}`).
+  reported once, with a trailing `/` (e.g. `{"path": "private/", "reason": "unreadable"}`),
+  but only if the source could include files from it: not when the `include` patterns
+  can't reach it, and for git sources not when it holds no tracked files.
+- A name that isn't valid UTF-8 is shown with `�` (U+FFFD) in place of the bad bytes.
 - A sync with nothing skipped returns `"skipped_count": 0, "skipped": []`.
 - Skipped files never cause an error status; the endpoint fails only for whole-source
-  problems (unknown source → 404; connector not implemented → 501; a git source whose
-  repository can't be listed → 500). A files source with a missing folder returns
-  0 documents (existing behaviour, unchanged).
+  problems: unknown source → 404; connector not implemented → 501; a source that can't
+  be synced at all → 409 (spec 004, `SourceUnavailable`), such as a git source whose
+  repository can't be listed or a files source whose folder is missing or unreadable.
 
 ## Log
 
