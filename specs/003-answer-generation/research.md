@@ -84,6 +84,10 @@ Anthropic API facts are from the Claude API reference bundled with Claude Code
   as is (array indexes like `items[0]` were being treated as citations); `NO_ANSWER` is
   also recognised when emphasised or followed by an explanation; document titles are
   collapsed to one line and escaped (`&`, `<`, `>`, `"`) like passage text.
+  Only properly closed code counts as code (an unclosed fence or backtick is prose, so
+  later markers are still checked); `[0]` is never a citation (numbering starts at 1);
+  `NO_ANSWER` followed by `(` or a new line is also recognised (follow-ups from
+  @abhinickz).
 
 - **Decision**:
   - Passages are grouped **by document**; documents are numbered 1..k in ranking order
