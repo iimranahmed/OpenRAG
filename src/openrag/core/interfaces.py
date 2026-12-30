@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from openrag.core.models import Chunk, Document, Principal, ScoredChunk, SkippedFile
@@ -83,3 +86,39 @@ class Reranker(Protocol):
 
 class LLM(Protocol):
     async def complete(self, system: str, prompt: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class SyncState:
+    """Where a source's last successful sync stopped, and what it did (spec 006).
+
+    ``cursor`` is opaque: each connector decides its format. ``synced_at`` is set by the
+    store when saving (the database clock for Postgres), not by the caller.
+    """
+
+    source: str
+    cursor: str | None
+    documents: int = 0
+    chunks: int = 0
+    skipped: int = 0
+    synced_at: datetime | None = None
+
+
+class SyncInProgress(RuntimeError):
+    """Another sync of the same source is running (on any instance sharing the index)."""
+
+
+class SyncStateStore(Protocol):
+    """Sync state for one index. Lives as long as the index: rebuilding it resets the state."""
+
+    async def get(self, source: str) -> SyncState | None: ...
+
+    async def all(self) -> dict[str, SyncState]: ...
+
+    async def save(self, state: SyncState) -> SyncState:
+        """Replace the source's state; returns it with ``synced_at`` filled in."""
+        ...
+
+    def lock(self, source: str) -> AbstractAsyncContextManager[None]:
+        """Held for one sync; raises :class:`SyncInProgress` if the source is locked."""
+        ...
