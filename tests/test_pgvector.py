@@ -1008,3 +1008,60 @@ async def test_search_filters_by_source_in_the_query(store) -> None:  # type: ig
         )
         assert [h.chunk.id for h in hits] == ["small:a#0"]
         assert len(await searcher.search("ledger reconciliation", anyone, 5, sources=None)) == 5
+
+
+# --- Spec 010 (#6): chunks of documents deleted at the source are removed on the next sync
+
+
+async def test_deleted_document_is_removed_from_pgvector(store, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from openrag.chunking import TextChunker
+    from openrag.connectors import build_connector
+    from openrag.core.config import AccessConfig, SourceConfig
+    from openrag.core.models import SourceType
+    from openrag.worker.pipeline import ingest
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "keep.md").write_text("# Keep\n\nkeep this text")
+    (folder / "gone.md").write_text("# Gone\n\nremoved text here")
+
+    def source() -> SourceConfig:
+        return SourceConfig(
+            type=SourceType.FILES,
+            name="docs",
+            options={"path": str(folder)},
+            access=AccessConfig(public=True),
+        )
+
+    first = await ingest(build_connector(source()), TextChunker(), [store])
+    assert first.documents == 2 and first.deleted == 0
+    assert await store.document_ids(prefix="docs:") == {"docs:keep.md", "docs:gone.md"}
+
+    (folder / "gone.md").unlink()
+    second = await ingest(build_connector(source()), TextChunker(), [store], since=first.cursor)
+    assert second.deleted == 1
+    assert await store.document_ids(prefix="docs:") == {"docs:keep.md"}
+
+    bob = Principal(user_id="bob")
+    assert all(
+        "removed text here" not in h.chunk.content
+        for h in await store.search("removed text here", bob, 10)
+    )
+    assert all(
+        "removed text here" not in h.chunk.content
+        for h in await store.search_keyword("removed text here", bob, 10)
+    )
+    assert any(
+        "keep this text" in h.chunk.content for h in await store.search("keep this text", bob, 10)
+    )
+
+
+async def test_document_ids_prefix_is_scoped_to_the_source(store) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert(
+        [
+            chunk("1", "alpha:x", "from alpha", ACL(public=True)),
+            chunk("2", "beta:y", "from beta", ACL(public=True)),
+        ]
+    )
+    assert await store.document_ids() == {"alpha:x", "beta:y"}
+    assert await store.document_ids(prefix="alpha:") == {"alpha:x"}
