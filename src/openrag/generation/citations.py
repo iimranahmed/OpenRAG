@@ -14,18 +14,27 @@ NO_ANSWER_MESSAGE = "I couldn't find an answer to that in the sources available 
 # (e.g. `items[0]` in prose) is left as written; in a mixed list like [1,0] the 0 is just
 # an invalid entry and is dropped (review of #31).
 _MARKER = re.compile(r"(\s*)\[(\d+(?:\s*,\s*\d+)*)\]")
-# Code is copied as is: `inline code` and ``` fenced blocks ``` never hold citations,
-# so `items[0]` survives (review of #31).
-_CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)  # only properly closed code counts
-# NO_ANSWER at the start, maybe emphasised, then the end, punctuation, "(" or a new line.
+# Code is copied as is: `inline`, ``double-backtick`` code and ``` or ~~~ fenced blocks
+# never hold citations, so `items[0]` survives (review of #31). Only properly closed
+# code counts.
+_CODE = re.compile(r"```.*?```|~~~.*?~~~|``(?!`)[^\n]*?``(?!`)|`[^`\n]+`", re.S)
+# Emphasis or quotes a model may wrap NO_ANSWER in.
+_WRAP = "*_`\"'\u2018\u2019\u201c\u201d"
+# NO_ANSWER at the start, maybe wrapped, then the end, punctuation, "(" or a new line.
+# The look-ahead (not \b) lets an underscore follow, as in __NO_ANSWER__.
 _NO_ANSWER_LEAD = re.compile(
-    r"^[\s*_`]*" + NO_ANSWER + r"\b[*_`]*(?:\s*$|\s*[-:.,(\u2013\u2014]|[ \t]*\r?\n)"
+    rf"^[\s{_WRAP}]*{NO_ANSWER}(?![A-Za-z0-9])[{_WRAP}]*"
+    r"(?:\s*$|\s*[-:.,(\u2013\u2014]|[ \t]*\r?\n)"
 )
+# NO_ANSWER alone on the last line, after an explanation.
+_NO_ANSWER_LAST_LINE = re.compile(rf"(?:^|\n)[ \t{_WRAP}]*{NO_ANSWER}[{_WRAP}]*[.!]?\s*$")
 
 
 def _is_no_answer(reply: str) -> bool:
-    """`NO_ANSWER`, also emphasised or followed by an explanation."""
-    return bool(_NO_ANSWER_LEAD.match(reply.strip()))
+    """`NO_ANSWER`, also emphasised or quoted, followed by an explanation, or alone on
+    the last line after one."""
+    reply = reply.strip()
+    return bool(_NO_ANSWER_LEAD.match(reply) or _NO_ANSWER_LAST_LINE.search(reply))
 
 
 def finalize(reply: str, documents: Sequence[DocumentBlock]) -> tuple[str, list[Citation]]:
@@ -59,6 +68,8 @@ def finalize(reply: str, documents: Sequence[DocumentBlock]) -> tuple[str, list[
         pos = code.end()
     parts.append(_MARKER.sub(replace, reply[pos:]))
     text = "".join(parts).strip()
+    if not text:  # nothing left once invalid markers are gone (e.g. a reply of just [9])
+        return NO_ANSWER_MESSAGE, []
     citations = [
         Citation(
             id=new,
