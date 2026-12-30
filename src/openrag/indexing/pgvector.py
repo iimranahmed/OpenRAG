@@ -406,6 +406,36 @@ class PgVectorStore:
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.executemany(query, rows)
 
+    async def document_chunks(self, document_id: str, principal: Principal) -> list[Chunk]:
+        """Chunks of one document the principal may see, ordered by position (spec 013)."""
+        stmt = sql.SQL(
+            "SELECT "
+            + _COLUMNS
+            + " FROM {table} WHERE document_id = %(doc)s AND "
+            + _ACL_CLAUSE
+            + " ORDER BY position, id"
+        ).format(table=sql.Identifier(self.table))
+        params = {
+            "doc": document_id,
+            "user": principal.user_id,
+            "groups": sorted(principal.groups),
+        }
+        async with self.pool.connection() as conn:
+            rows = await (await conn.execute(stmt, params)).fetchall()
+        return [
+            Chunk(
+                id=r[0],
+                document_id=r[1],
+                position=r[2],
+                parent_id=r[3],
+                content=r[4],
+                metadata=r[5],
+                entities=r[6],
+                acl=ACL(public=r[7], users=set(r[8]), groups=set(r[9])),
+            )
+            for r in rows
+        ]
+
     async def delete_document(self, document_id: str) -> None:
         query = sql.SQL("DELETE FROM {table} WHERE document_id = %s").format(
             table=sql.Identifier(self.table)
