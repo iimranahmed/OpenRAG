@@ -60,8 +60,6 @@ CREATE TABLE IF NOT EXISTS {table} (
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS {doc_idx} ON {table} (document_id);
-CREATE INDEX IF NOT EXISTS {users_idx} ON {table} USING gin (acl_users);
-CREATE INDEX IF NOT EXISTS {groups_idx} ON {table} USING gin (acl_groups);
 CREATE INDEX IF NOT EXISTS {hnsw_idx} ON {table} USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS {tsv_idx} ON {table} USING gin (tsv);
 CREATE OR REPLACE FUNCTION {fn}() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -241,8 +239,6 @@ class PgVectorStore:
                             table=sql.Identifier(t),
                             dim=sql.Literal(dim),
                             doc_idx=sql.Identifier(f"{t}_document_id_idx"),
-                            users_idx=sql.Identifier(f"{t}_acl_users_idx"),
-                            groups_idx=sql.Identifier(f"{t}_acl_groups_idx"),
                             hnsw_idx=sql.Identifier(f"{t}_embedding_hnsw_idx"),
                             tsv_idx=sql.Identifier(f"{t}_tsv_idx"),
                             fn=sql.Identifier(f"{t}_tsv"),
@@ -333,10 +329,10 @@ class PgVectorStore:
         # Indexes are only created with the table. If one has since gone missing (or a
         # build failed), say how to rebuild it without blocking writes, rather than
         # building it during startup.
+        # The ACL GIN indexes are deliberately not created: the permission predicate is
+        # never index-driven in this query shape, so they only cost writes (spec 007, #26).
         expected = [
             f"{t}_document_id_idx",
-            f"{t}_acl_users_idx",
-            f"{t}_acl_groups_idx",
             f"{t}_embedding_hnsw_idx",
         ] + ([f"{t}_tsv_idx"] if "tsv" in columns else [])
         present = {

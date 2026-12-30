@@ -327,6 +327,11 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
   model check. OpenRAG keeps that record as a comment on the table's `embedding` column:
   don't change it. Syncing is safe to repeat:
   `docker compose -f deploy/docker-compose.yml exec postgres psql -U openrag -c 'DROP TABLE openrag_chunks'`
+- Tables built before the ACL GIN indexes were dropped ([#26](https://github.com/iimranahmed/OpenRAG/issues/26))
+  still carry `acl_users` / `acl_groups` indexes that no query uses. They are harmless
+  and left in place; to reclaim the space, drop them by hand
+  (`DROP INDEX openrag_chunks_acl_users_idx, openrag_chunks_acl_groups_idx;`) or rebuild
+  the table as above. New tables don't create them.
 - Backends that aren't wired in yet (OpenSearch, Redis, MinIO) are behind
   `--profile full`; Neo4j is behind `--profile graph`.
 
