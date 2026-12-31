@@ -207,8 +207,13 @@ index is unchanged.
 - **FR-009**: Nothing MUST be indexed with wider access than Jira gives. When a grant
   cannot be resolved to concrete users or groups (unknown grant type, role members not
   readable, identity not revealed), the affected item MUST be excluded and reported in
-  the sync result with a reason, or the whole sync MUST fail when the problem affects
-  the project as a whole. The connector MUST NOT fall back to public.
+  the sync result with a reason; when the problem affects a whole project, that
+  project MUST be skipped and reported while other projects still sync. The connector
+  MUST NOT fall back to public.
+- **FR-009a**: When an issue or restricted comment that may have been indexed before is
+  now excluded (its permissions can no longer be resolved, its project is skipped, or
+  no one can see it any more), a sync that reaches it MUST remove the earlier copy from
+  the index, so no stale copy keeps wider access than Jira now gives.
 - **FR-010**: Issues MUST be indexed as public only when Jira grants anonymous
   ("anyone") browse access to them.
 - **FR-010a**: A grant to "any logged-in user" of the Jira site MUST be mapped to the
@@ -240,9 +245,13 @@ index is unchanged.
   retried with back-off, honouring the server's retry hint when given, up to a bounded
   number of attempts.
 - **FR-017**: Problems with the source as a whole (unreachable site, failed
-  authentication, unknown project, missing permissions) MUST fail the sync before any
-  document is written, with an error naming the source and what to fix (409 from the
-  API, exit status 1 from the CLI), as for other connectors.
+  authentication, unknown project, missing permissions) MUST be detected at the start
+  of the sync and fail it before any document is written, with an error naming the
+  source and what to fix (409 from the API, exit status 1 from the CLI), as for other
+  connectors. If Jira stops responding part-way through (retries exhausted, FR-016),
+  the sync fails with the same kind of error; documents already written stay (each is
+  complete and carries correct access) and the stored position is not advanced
+  (FR-015).
 - **FR-018**: Single items that cannot be indexed (e.g. permissions unresolved for one
   issue, content that cannot be read) MUST be skipped and listed in the sync result
   with the issue key and a reason, without failing the sync.

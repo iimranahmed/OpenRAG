@@ -82,8 +82,8 @@ principals.
 `IssueAccess = intersect(projectBrowse(issue), levelMembers(issue.security))` when the
 issue has a security level, else `projectBrowse(issue)`, where per-issue holders are
 resolved against the issue. UNRESOLVED anywhere in the inputs → the issue is skipped
-(`permission_unresolved`). An empty resulting set (no one can see it) → the issue is
-not indexed and not reported (nothing to show; matches Jira).
+(`permission_unresolved`) and withdrawn. An empty resulting set (no one can see it) →
+the issue is withdrawn (data-model Withdrawal) and not reported (matches Jira).
 
 ACL conversion: `ACL(public=ANYONE∈S, users={USER values}, groups={GROUP values} ∪
 ({logged_in_group} if LOGGED_IN∈S))`.
@@ -116,11 +116,20 @@ IssueAccess (a comment with no `visibility` shares the issue's access).
 | `url` | `<url>/browse/<KEY>?focusedCommentId=<comment id>` |
 | `content` | `Comment by <author> on <date>:` + text |
 | `metadata` | `issue_key`, `issue_id`, `visibility` (`{type, value}`) |
-| `acl` | CommentAccess as ACL; an empty CommentAccess → not indexed |
+| `acl` | CommentAccess as ACL; an empty CommentAccess → withdrawn (see Withdrawal) |
 
 A comment whose visibility role or group cannot be resolved → that comment is skipped
 and reported (`<KEY> comment <id>`, `permission_unresolved`); the issue is still
 indexed without it.
+
+## Withdrawal
+
+A `Document` yielded only to remove an earlier copy (FR-009a): same id as the issue
+or restricted-comment document it replaces, empty `content`, `ACL()` (allows no one),
+metadata `{"withdrawn": true}`. Yielded for: an issue skipped as
+`permission_unresolved` or resolving to no one; every issue of a skipped project; a
+restricted comment that is skipped or resolves to no one. The pipeline deletes the old
+chunks and stores none.
 
 ## SkippedItem (sync result)
 
@@ -135,20 +144,28 @@ Reuses `SkippedFile` (`path`, `reason`); the `reason` literal gains one value:
 
 The sync result lists at most 50 entries; `skipped_count` is the total (spec 002).
 
+## ExpandedGroupSet (E)
+
+The Jira group ids whose members the intersection rule turned into users, across the
+documents currently indexed. Carried in the cursor. After an incremental sync:
+`E = E_previous ∪ E_this_sync`; after a full sync: `E = E_this_sync`.
+
 ## PermissionFingerprint
 
 SHA-256 (hex) of canonical JSON (sorted keys, sorted lists) of, for each configured
 project in key order: browse grants (holder type + parameter), resolved role actors,
-security levels with their member holders, the member emails of every group expanded
-by the intersection rule, the `logged_in_group` setting, and the set of project keys.
+security levels with their member holders; plus the member emails of every group in
+E, the `logged_in_group` setting, and the set of project keys. At the start of a sync
+it is computed over the cursor's E and compared with the cursor's fingerprint; at the
+end it is computed over the new E and stored.
 Per-issue values (reporter, assignee, custom fields) are excluded: they change with the
 issue and bump `updated`.
 
 ## Cursor
 
-`"<ISO-8601 UTC instant of the greatest issue updated seen>|perm=<fingerprint>"`.
+`"<ISO-8601 UTC instant of the greatest issue updated seen>|perm=<fingerprint>|exp=<base64url of the JSON list of E's group ids>"`.
 
 - Parsed leniently: anything unparseable → treated as no cursor (full sync).
 - Fingerprint differs from the freshly computed one → full sync.
-- Empty source → `"|perm=<fingerprint>"` with no instant; next sync is full but cheap.
+- Empty source → `"|perm=<fingerprint>|exp="` with no instant; next sync is full but cheap.
 - Returned by `cursor()` only after `fetch()` completes; otherwise `None`.

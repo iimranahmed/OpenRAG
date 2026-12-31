@@ -150,7 +150,8 @@ All endpoints are Jira Cloud platform REST API **v3**, relative to the site URL
 
 ## R6. Incremental sync and the cursor
 
-- **Decision**: Cursor format `"<max-updated ISO-8601 UTC>|perm=<sha256 hex>"`.
+- **Decision**: Cursor format
+  `"<max-updated ISO-8601 UTC>|perm=<sha256 hex>|exp=<base64url JSON list of group ids>"`.
   - Query: `project in (<keys>) AND updated >= "<cursor − 5 min>" ORDER BY updated ASC, key ASC`.
     JQL dates have minute precision and are read in the **account's time zone**
     (`/myself.timeZone`), so the cursor instant is converted to that zone and
@@ -159,11 +160,18 @@ All endpoints are Jira Cloud platform REST API **v3**, relative to the site URL
     upsert in `ingest`).
   - `full=true` (or no cursor) omits the `updated` clause.
   - Permission fingerprint: SHA-256 over a canonical JSON of, per project, the
-    browse grants, role actors, security levels and their members, the group
-    memberships expanded for intersections (R4), and `logged_in_group`. Computed at the
-    start of every sync (cheap: a handful of calls per project). If it differs from the
-    cursor's, the sync ignores the `updated` clause and re-indexes the whole source
-    (as ADR 0008 does for files/git access changes).
+    browse grants, role actors, security levels and their members, `logged_in_group`,
+    and the current members of every group in the **expanded-group set** `E`.
+    `E` is the set of groups whose members were materialised into users by the
+    intersection rule (R4), including for restricted comments, which are only seen
+    during the fetch. The cursor carries `E` (`exp=`), so the next sync can re-check
+    exactly those memberships at its start: it recomputes the fingerprint over the
+    previous `E`; if it differs from the cursor's, the sync ignores the `updated`
+    clause and re-indexes the whole source (as ADR 0008 does for files/git access
+    changes). At the end, `E` = previous `E` ∪ groups expanded in this sync (an
+    incremental sync keeps old entries because older documents still depend on them;
+    a full sync resets `E` to what it expanded), and the fingerprint is stored over
+    the new `E`. Cost: one paged member call per expanded group per sync.
   - Issue updates include new or edited comments (Jira bumps `updated`).
   - `cursor()` returns the new value only after `fetch()` finished; on failure the API
     keeps the stored cursor (existing behaviour, and #36's store when merged).
@@ -225,9 +233,17 @@ All endpoints are Jira Cloud platform REST API **v3**, relative to the site URL
     `attachments` (file names only).
   - Chunking uses the existing `TextChunker`; ticket-thread chunking (README) is a
     later improvement.
+- **Withdrawals (FR-009a)**: when an issue (or restricted comment) is skipped as
+  unresolved or resolves to no one, the connector yields a *withdrawal* document with
+  the same id, empty content and an ACL allowing no one. `ingest()` deletes the old
+  chunks and writes none (the chunker produces no chunks for empty content; a test
+  pins this). For a skipped project, the connector pages the project's issue ids
+  (`fields=id`) and withdraws each. This reuses the existing pipeline; no store change.
 - **Known limitation** (until #6): deleting an issue, moving it out of the configured
-  projects, or lifting a comment restriction leaves the old document indexed. Every
-  such leftover has access no wider than Jira's at the time it was indexed.
+  projects, or deleting a restricted comment leaves the old document indexed with the
+  access it had then; lifting a comment restriction leaves a duplicate narrower copy.
+  A deleted or moved issue stays visible to those who could see it before (as for
+  files today); nothing else keeps wider access than Jira gives now.
 
 ## R10. Configuration
 

@@ -11,8 +11,10 @@ scheme, project roles and issue security levels; because the ACL is "any of" (AD
 0002), "browse **and** security level" (and "issue **and** comment visibility") is
 computed by an exact intersection rule that materialises group overlaps into users.
 Users are matched by email, groups by name; unresolvable grants are skipped and
-reported, never guessed. Syncs are incremental by `updated`, with a permission
-fingerprint in the cursor that forces a full re-index when permissions change. All
+reported, never guessed, and any earlier indexed copy of a now-excluded item is
+withdrawn (an empty document with the same id). Syncs are incremental by `updated`,
+with a permission fingerprint in the cursor (covering every group whose members were
+materialised) that forces a full re-index when permissions change. All
 HTTP goes through `httpx` with retries; tests use an `httpx.MockTransport` fake Jira
 plus pgvector integration tests for end-to-end permission enforcement.
 

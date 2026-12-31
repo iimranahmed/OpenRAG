@@ -10,7 +10,7 @@ every source. Jira sources stop returning 501.
   "source": "payments-jira",
   "documents": 1203,
   "chunks": 4410,
-  "cursor": "2026-12-31T09:14:02Z|perm=3f9c…",
+  "cursor": "2026-12-31T09:14:02Z|perm=3f9c…|exp=WyIxMjMiXQ",
   "skipped_count": 2,
   "skipped": [
     {"path": "OPS", "reason": "permission_unresolved"},
@@ -19,7 +19,8 @@ every source. Jira sources stop returning 501.
 }
 ```
 
-- `documents` counts issue documents plus restricted-comment documents written.
+- `documents` counts issue documents, restricted-comment documents and withdrawals
+  ([data-model.md](../data-model.md) Withdrawal) processed.
 - `reason` gains `permission_unresolved` (additive change to spec 002's contract; the
   other reasons are unchanged). Paths for Jira are a project key, an issue key, or
   `<issue key> comment <id>` ([data-model.md](../data-model.md) SkippedItem).
