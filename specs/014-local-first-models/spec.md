@@ -10,6 +10,18 @@
 
 **Tracking**: [#32](https://github.com/iimranahmed/OpenRAG/issues/32) · follows [#3](https://github.com/iimranahmed/OpenRAG/issues/3) / [spec 003](../003-answer-generation/spec.md) · updates [ADR 0010](../../docs/adr/0010-answer-generation.md)
 
+## Clarifications
+
+### Session 2026-12-31
+
+- Q: How should OpenRAG prevent silent prompt truncation by the local server? → A: Add
+  `llm.context_tokens` (default 16384); size passages so the prompt fits; after each
+  reply compare the server-reported prompt tokens with what was sent and return a clear
+  error telling the user to raise `OLLAMA_CONTEXT_LENGTH` when the server counted fewer;
+  the docs and setup target set that variable.
+- Q: What should the default `llm.timeout_seconds` be? → A: 300 s, with the docs
+  suggesting a lower value on GPU machines.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Cited answers with nothing leaving the machine (Priority: P1)
@@ -84,8 +96,10 @@ the address tried or the missing model and the fix.
    names the setting to raise.
 7. **Given** a question whose prompt would exceed the model's context window, **When**
    the user asks it, **Then** OpenRAG never lets the model silently answer from a cut-off
-   prompt: the prompt fits by construction or the user is told [NEEDS CLARIFICATION:
-   how should OpenRAG prevent silent prompt truncation by the local server — see Q1].
+   prompt: the passages sent are sized to fit the configured context window, and if the server
+   reports processing fewer prompt tokens than were sent, the user gets a clear error
+   telling them to raise the server's context window (for Ollama,
+   `OLLAMA_CONTEXT_LENGTH`) instead of an answer.
 
 ---
 
@@ -196,8 +210,8 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
   precedence over the new defaults; configurations that name hash embeddings or the
   Anthropic provider keep working unchanged.
 - **FR-006**: The default answer timeout MUST be long enough for a local 8B model on a
-  CPU-only machine, including the first request that loads the model [NEEDS
-  CLARIFICATION: default `llm.timeout_seconds` — see Q2]. The embedding request timeout
+  CPU-only machine, including the first request that loads the model: the default
+  `llm.timeout_seconds` is 300, and the docs suggest a lower value on GPU machines. The embedding request timeout
   MUST likewise allow default-size batches on a CPU-only machine.
 
 **Local-model errors**
@@ -215,7 +229,12 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
   MUST report the API as up when the model server is down.
 - **FR-011**: A timeout MUST name the setting to raise.
 - **FR-012**: OpenRAG MUST NOT let a model answer from a prompt the server has silently
-  truncated (see User Story 2, scenario 7, and Q1).
+  truncated. A new `llm.context_tokens` setting (default 16384) states the model's
+  context window; the passages sent MUST be sized so the whole prompt plus the answer
+  budget fits it; and when the server reports fewer prompt tokens than OpenRAG sent,
+  `/v1/query` MUST return an error (not the answer) naming the server setting to raise
+  (for Ollama, `OLLAMA_CONTEXT_LENGTH`). The setup target and docs MUST set or explain
+  `OLLAMA_CONTEXT_LENGTH` to match the default.
 - **FR-013**: Error messages MUST NOT include document text, prompts or keys.
 
 **Opting in to hosted models**
@@ -252,7 +271,7 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
 ### Key Entities
 
 - **Model settings (`llm`)**: provider, model, address, key variable, timeout, retries,
-  and (per Q1) any context-window setting. Defaults change; meaning of each field does not.
+  and the model's context window (`context_tokens`). Defaults change; meaning of each field does not.
 - **Embedding settings (`embeddings`)**: provider, model, dimensions, address, key
   variable, batch size, whether to send the size. Defaults change to the local model.
 - **Model error kinds**: unreachable server, model not available, timeout, prompt too
@@ -271,8 +290,8 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
   cause and the fix in one line; none produces an unhandled error.
 - **SC-004**: On a CPU-only machine comparable to the one used on 2026-12-31 (40–80 s per
   answer), questions under the default configuration complete without timing out.
-- **SC-005**: No answer is ever produced from a prompt the model server truncated; a
-  test demonstrates the behaviour chosen in Q1.
+- **SC-005**: No answer is ever produced from a prompt the model server truncated; tests
+  show prompts are sized to the context window and a truncated prompt yields the error.
 - **SC-006**: Existing configuration files that name their providers explicitly behave
   identically before and after the change (verified by the existing test suite with
   explicit settings).
