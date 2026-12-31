@@ -81,8 +81,8 @@ the address tried or the missing model and the fix.
    the address and asks whether Ollama is running.
 2. **Given** nothing is listening at the configured embedding address, **When** the user
    syncs a source or searches, **Then** the operation fails with an error that names the
-   address and asks whether Ollama is running, and a failed sync changes nothing in the
-   index or the stored sync state.
+   address and asks whether Ollama is running, and the source's sync position does not
+   advance, so the next sync retries the same documents.
 3. **Given** Ollama is running but the configured chat model has not been pulled,
    **When** the user asks a question, **Then** the error names the model and gives the
    exact pull command (for example "run `ollama pull llama3.1:8b`").
@@ -179,8 +179,11 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
 - **Large sync on a slow machine**: embedding batches must not time out under the
   default settings on a CPU-only machine for documents of ordinary size.
 - **Ollama stops mid-sync**: the sync fails with the "is Ollama running?" message and
-  leaves the index and stored sync state as they were before the sync (failed syncs
-  change nothing, spec 006).
+  the sync position does not advance, so the next sync retries. Documents written before
+  the failure stay indexed. As today, the one document being written when the failure
+  happens can be missing from search until the next successful sync, because its old
+  chunks are replaced before the new ones are embedded (existing pipeline behaviour, not
+  changed here).
 - **Model answers `NO_ANSWER` or wraps it in prose**: handled by spec 003's rules
   (unchanged).
 - **Explicit hash embeddings**: still supported for tests and offline use; selecting it
@@ -223,8 +226,8 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
   MUST return 503 naming the model and, for Ollama, the exact pull command.
 - **FR-009**: When the embedding server cannot be reached or the embedding model is not
   available, sync and search MUST fail with a clear error (naming the address or the
-  model and the pull command) and an HTTP status that marks a dependency failure, not a
-  server bug; a failed sync MUST leave the index and stored sync state unchanged.
+  model and the pull command) and HTTP 503 (a dependency failure, not a server bug); a
+  failed sync MUST NOT advance the source's sync position.
 - **FR-010**: Startup MUST NOT contact any model server (Principle IV); `/v1/health`
   MUST report the API as up when the model server is down.
 - **FR-011**: A timeout MUST name the setting to raise.
