@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,8 +31,8 @@
 
 ## Notes
 
-- Three clarifications are open (Q1 deployment, Q2 identity matching, Q3 "any
-  logged-in user" grants). Resolve them before `/speckit-plan`.
+- Clarifications resolved 2026-12-31 (Jira Cloud only; email + group names; configured
+  logged-in group, fail closed without it). All items pass.
 - The spec names existing OpenRAG behaviour (409 / exit status 1, `full=true`, the
   three retrieval modes) the same way earlier specs (001, 002, 006) do; these are the
   product's existing external contract, not new implementation choices.

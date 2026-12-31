@@ -133,7 +133,9 @@ index is unchanged.
 
 - **Grants to "anyone on the web" (anonymous access)**: the project's issues are
   public at the source, so they are indexed as public.
-- **Grants to "any logged-in user" of the Jira site**: see Clarifications (Q3).
+- **Grants to "any logged-in user" of the Jira site**: mapped to the source's
+  configured logged-in group; without that setting the affected issues are not
+  indexed and are reported (FR-010a).
 - **Per-issue grants** (reporter, assignee, a user or group custom field): resolved
   per issue to the concrete users or groups on that issue.
 - **Issue moved to another project or security level changed**: the issue's update
@@ -149,20 +151,23 @@ index is unchanged.
   recorded as metadata only.
 - **Rich-text fields** (Atlassian document format or wiki markup): converted to plain
   text; formatting that cannot be converted is dropped, not the text.
-- **A user whose identity Jira does not reveal** (privacy settings): see
-  Clarifications (Q2); such a user never gains access by mistake.
+- **A user whose email Jira does not reveal** (privacy settings): a grant to that
+  user individually is dropped and reported; the user can still see content through
+  groups. Dropping a grant only narrows access, so it never leaks.
 - **Empty project**: a successful sync with zero documents, not an error.
 
 ## Clarifications
 
-_Open questions (to be resolved with the project owner before planning):_
+### Session 2026-12-31
 
-- **Q1**: Which Jira deployment(s) are in scope?
-  [NEEDS CLARIFICATION: Jira Cloud only, or also Jira Data Center / Server?]
-- **Q2**: How are Jira people and groups matched to OpenRAG identities?
-  [NEEDS CLARIFICATION: email address + Jira group names as-is, a configurable mapping, or Jira account IDs?]
-- **Q3**: What do "any logged-in user" grants map to?
-  [NEEDS CLARIFICATION: a configured OpenRAG group, public, or skip until configured?]
+- Q: Which Jira deployment(s) are in scope? → A: Jira Cloud only (site URL plus an
+  account email and API token). Jira Data Center / Server is a later ticket.
+- Q: How are Jira people and groups matched to OpenRAG identities? → A: Users by email
+  address, groups by Jira group name as-is. Users whose email Jira does not reveal get
+  access only through their groups, never individually.
+- Q: What do "any logged-in user" grants map to? → A: A group named in the source's
+  configuration (e.g. `logged_in_group: staff`). Without that setting, projects (or
+  issues) relying on such a grant fail closed: they are not indexed and are reported.
 
 ## Requirements *(mandatory)*
 
@@ -170,7 +175,7 @@ _Open questions (to be resolved with the project owner before planning):_
 
 **Configuration and scope**
 
-- **FR-001**: An operator MUST be able to configure a Jira source with the site URL,
+- **FR-001**: An operator MUST be able to configure a Jira Cloud source with the site URL,
   the project keys to index, and credentials taken from an environment variable or
   secret reference (never written in the config file itself).
 - **FR-002**: The configuration MUST be validated at load time: missing URL, empty
@@ -206,6 +211,14 @@ _Open questions (to be resolved with the project owner before planning):_
   the project as a whole. The connector MUST NOT fall back to public.
 - **FR-010**: Issues MUST be indexed as public only when Jira grants anonymous
   ("anyone") browse access to them.
+- **FR-010a**: A grant to "any logged-in user" of the Jira site MUST be mapped to the
+  group named by the source's `logged_in_group` setting. If the setting is absent,
+  issues whose access depends on such a grant MUST NOT be indexed and MUST be reported
+  with a reason telling the operator to set it.
+- **FR-010b**: Jira users MUST be matched to OpenRAG users by email address, and Jira
+  groups to OpenRAG groups by group name, unchanged. A user grant whose email Jira does
+  not reveal MUST be dropped (narrowing access) and counted in the sync result; it MUST
+  NOT cause wider access.
 - **FR-011**: A sync MUST detect changes to the permissions that determine access
   (project browse grants, role membership, security level members, and group
   membership where it is mirrored) and re-apply access to every affected issue, even
@@ -288,8 +301,8 @@ _Open questions (to be resolved with the project owner before planning):_
   connection, authentication and identity/group resolution. Building them as shared
   pieces is a design goal; Confluence itself is out of scope.
 - Identity in OpenRAG still comes from the dev headers until #4 (real authentication);
-  matching Jira identities to OpenRAG users relies on whatever names those headers
-  carry (see Q2).
+  callers send their email address as the user and their Jira group names as groups.
+- Only Jira Cloud is supported; Data Center / Server is a later ticket.
 - Group membership is resolved at query time from the caller's identity, so OpenRAG
   stores Jira group names on documents rather than expanding groups into users; role
   members that are groups are stored as groups.
