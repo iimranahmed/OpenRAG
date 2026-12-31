@@ -671,11 +671,16 @@ async def test_hidden_rows_do_not_shrink_visible_results(store, mode) -> None:  
 
 
 def _hnsw_force_url() -> str:
-    """DSN with sequential scans disabled, so the planner takes the HNSW index path
-    (research R1: a pool-wide setting; production code stays untouched)."""
+    """DSN with sequential scans disabled (so the planner takes the HNSW index path) and
+    iterative scan OFF at connection start (review of #38).
+
+    pgvector 1.0 turns iterative scan on by default, so starting with it off means only
+    the store's own `SET hnsw.iterative_scan = relaxed_order` can turn it on — the test
+    then fails if that line is removed. Production code stays untouched.
+    """
     assert PG_URL
     sep = "&" if "?" in PG_URL else "?"
-    return f"{PG_URL}{sep}options=-c%20enable_seqscan%3Doff"
+    return f"{PG_URL}{sep}options=-c%20enable_seqscan%3Doff%20-c%20hnsw.iterative_scan%3Doff"
 
 
 def _pgvector_supports_iterative_scan() -> bool:
@@ -724,17 +729,20 @@ async def test_hidden_rows_do_not_shrink_results_through_hnsw_index_path() -> No
         visible = [chunk(f"v{i}", f"vd{i}", f"banana doc {i}", ACL(public=True)) for i in range(5)]
         await s.upsert(hidden + visible)
 
-        # FR-001: the plan really is the HNSW index scan, not a sequential scan
+        # FR-001: the plan really is the HNSW index scan, not a sequential scan.
+        # Uses the store's own ACL clause, so the check stays in step with the query.
+        from openrag.indexing.pgvector import _ACL_CLAUSE
+
         [q] = await s.embedder.embed(["ledger reconciliation"])
         async with s.pool.connection() as conn:
             plan = await (
                 await conn.execute(
                     sql.SQL(
                         "EXPLAIN (COSTS OFF) SELECT id FROM {table} WHERE "
-                        "(acl_public OR %s = ANY(acl_users) OR acl_groups && %s::text[]) "
-                        "ORDER BY embedding <=> %s LIMIT 5"
+                        + _ACL_CLAUSE
+                        + " ORDER BY embedding <=> %(q)s LIMIT 5"
                     ).format(table=sql.Identifier(table)),
-                    ("bob", [], np.asarray(q, dtype=np.float32)),
+                    {"user": "bob", "groups": [], "q": np.asarray(q, dtype=np.float32)},
                 )
             ).fetchall()
         lines = [row[0] for row in plan]
@@ -751,7 +759,7 @@ async def test_hidden_rows_do_not_shrink_results_through_hnsw_index_path() -> No
             await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
 
 
-async def test_hnsw_filtered_search_shrinks_without_iterative_scan() -> None:  # type: ignore[no-untyped-def]
+async def test_hnsw_filtered_search_shrinks_without_iterative_scan() -> None:
     """FR-003: the same forced-HNSW setup with iterative scan off returns no visible
     rows. This is the regression the HNSW-path test exists to catch, and it keeps that
     test honest: if the setup ever stops depending on iterative scan, this test fails.
