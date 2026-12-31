@@ -20,7 +20,7 @@ async def search_keyword(
 | K4 | Every chunk containing a rare question word (one below the common cutoff) is eligible, and such chunks are scored with all question words. | FR-003 |
 | K5 | Among scored chunks, order is `ts_rank(tsv, OR-of-all-question-words, 1) DESC, id`: more matched words and heading (weight A) matches rank higher; ties are stable. | FR-002 |
 | K6 | The result MAY differ from an exhaustive ranking of all matching rows only (a) in the rare tier, by leaving out chunks with no rare question word, and (b) in the all-words tier, by which chunks containing all question words enter the capped pool. Either happens only when that tier yields at least `top_k` visible chunks; otherwise the fill tier applies (K3). | FR-006, Clarifications |
-| K7 | The work per call does not grow with the number of rows that contain only common question words, beyond the capped pools (tiers 2 and 3). | FR-001, SC-001, SC-002 |
+| K7 | The work per call does not grow with the number of rows that contain only common question words, beyond the capped pools (tiers 2 and 3) — except when the caller can see fewer than `_KEYWORD_POOL` matching rows, where the fill tier reads the matching rows (permission checked first, no ranking of hidden rows; research R1 "Known limit"; measured by the `no_access` benchmark kind). | FR-001, SC-001, SC-002 |
 | K8 | `keyword_search=False` still raises `RuntimeError`; the in-memory keyword store is unchanged. | FR-007 |
 
 Tiers (research R1), evaluated in one statement:

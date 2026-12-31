@@ -46,11 +46,11 @@ Invariants:
 
 | Field | Meaning |
 |---|---|
-| `kind` | `common`, `single_common`, `mixed_rare`, `rare`, `long`, `narrow_user`, `tiny_source`, `no_terms` |
+| `kind` | `common`, `single_common`, `mixed_rare`, `rare`, `long`, `narrow_user`, `no_access`, `tiny_source`, `no_terms` |
 | `text` | The question |
 | `principal` | User and groups to search as |
 | `sources` | Optional source filter |
-| `relevant_ids` | `rare`/`mixed_rare`: the planted chunks; `common`/`single_common`/`long`: not a fixed set — relevance is precision against "contains all question words"; `narrow_user`/`tiny_source`: the exhaustive visible-match count (research R5) |
+| `relevant_ids` | `rare`/`mixed_rare`: the planted chunks; `common`/`single_common`/`long`: not a fixed set — relevance is precision against "contains all question words"; `narrow_user`/`no_access`/`tiny_source`: the exhaustive visible-match count (research R5) |
 
 ### BenchmarkReport
 

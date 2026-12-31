@@ -134,7 +134,8 @@ clean database; it completes, prints the figures and leaves no tables behind.
 - Very long questions (many distinct words) do not make search slower than the SC-001
   target.
 - A user in no groups, with no public content matching, gets an empty list quickly
-  even when hidden content matches heavily.
+  even when hidden content matches heavily: within the SC-001 target (it is part of
+  the benchmark question set).
 - An index built before this change keeps working at startup without being altered
   (constitution Principle IV); if the improvement needs a schema change, such a table
   still searches correctly, and the operator is told how to rebuild it (drop and
@@ -212,9 +213,12 @@ clean database; it completes, prints the figures and leaves no tables behind.
   project's Docker Compose Postgres on a developer laptop, warm cache).
 - **SC-002**: Going from a 100k-chunk to a 1M-chunk corpus (10× the content) increases
   95th-percentile keyword-search latency by at most 2×.
-- **SC-003**: On the labelled question set, the share of known-relevant chunks found
-  among the 50 candidates is at least 95% of the share found before the change, and no
-  rare-word question loses its relevant chunks.
+- **SC-003**: On the labelled question set, relevance is at least 95% of the
+  figure before the change, measured per question kind: for questions with a planted
+  rare word, the share of its known-relevant chunks found among the 50 candidates (no
+  rare-word question may lose any); for questions made only of common words, the share
+  of the 50 candidates that contain every question word (the keyword evidence ranking
+  rests on).
 - **SC-004**: In 100% of restricted-user and source-filtered benchmark questions, the
   user receives min(50, their visible matching chunks) results, and 0 hidden chunks are
   returned.

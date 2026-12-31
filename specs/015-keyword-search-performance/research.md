@@ -15,8 +15,9 @@ columns that matter here (`content`, `tsv` with a GIN index, `acl_public`,
 `term2`/`term3`/`term5` in most rows, `term20000+` in well under 1%). Queries use the
 production statement shape (OR of quoted lexemes, `ts_rank(tsv, q, 1)`, the permission
 clause, `ORDER BY score DESC, id LIMIT 50`). Median of 5–7 timed runs after a warm-up.
-"Broad" user: sees ~20% of rows. "Narrow" user: sees ~2% (measured after making public
-rows 1%).
+"Broad" user: sees ~20% of rows. In the first run (R1 table) the "narrow" user's
+group was 1% of rows but 20% of rows were public, so it saw ~21%; for the R4 runs
+public rows were cut to 1%, so "narrow" saw ~2%.
 
 The benchmark this feature adds (R5) replaces this ad-hoc setup with the real
 `PgVectorStore` schema and a reproducible corpus; the plan's targets are checked there,
@@ -74,6 +75,17 @@ For mixed questions the top 50 differ from the exhaustive ranking by design (18�
 overlap): the exhaustive ranking fills the top with rows that repeat common words and
 lack the rare one; the tiered result returns the rows with the rare word, ranked by all
 words. This is the behaviour FR-003 asks for and the Clarification allows.
+
+**Known limit — callers who can see few or none of the matches**: the fill tier's cap
+counts *visible* rows, so when a caller can see fewer than `N` rows matching any
+question word, it reads every matching row to find them. The permission clause is the
+cheaper qual, so Postgres checks it before `@@` and invisible rows are not detoasted or
+ranked, but the rows are still read. The benchmark therefore includes a `no_access`
+question kind (a user who sees none of the matches) alongside `narrow_user`, and
+SC-001 applies to it (spec Edge Cases). If it misses the target, the fallback is to
+cap the fill tier's *scanned* rows as well (`LIMIT` on the pre-ACL candidate scan),
+which trades exactness of K3 for those callers and therefore needs a spec decision; it
+is not adopted in advance.
 
 **Rationale**: it bounds the work by the number of rows sharing the *rarest* useful
 words, which stays small as the table grows; it keeps today's scoring function, so
@@ -191,7 +203,7 @@ added to the pool first so FR-002's heading preference survives the cap.
 - `common`, `single_common`, `long`: precision of the top 50 against "contains all
   question words" (the keyword evidence FR-002 ranks on); before = exhaustive result,
   after must be ≥ 95% of before.
-- `narrow_user`, `tiny_source`: result count = `min(50, visible matches)` and 0 hidden
+- `narrow_user`, `no_access`, `tiny_source`: result count = `min(50, visible matches)` and 0 hidden
   rows (SC-004), checked against an exhaustive count query.
 
 A 2,000-chunk run is part of the integration tests (marked `integration`), so the

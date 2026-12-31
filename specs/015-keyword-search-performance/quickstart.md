@@ -52,7 +52,8 @@ Check against the spec:
 | SC-001 | `after-1m` overall p95 | ≤ 200 ms |
 | SC-002 | `after-1m` p95 ÷ `after-100k` p95 | ≤ 2.0 |
 | SC-003 | `after-1m` relevance vs exhaustive; planted-rare recall | ≥ 95%; 100% |
-| SC-004 | `narrow_user` and `tiny_source` rows: results; hidden returned | min(50, visible); 0 |
+| SC-004 | `narrow_user`, `no_access` and `tiny_source` rows: results; hidden returned | min(50, visible); 0 |
+| Edge case | `no_access` p95 | ≤ 200 ms |
 | SC-005 | table count after the run | 0 |
 
 ## 3. Record the figures
