@@ -19,6 +19,14 @@ run in the same query. With a common word in the question, almost every chunk ma
 so the work per search grows with the size of the table even though only the top
 results (50 by default, as candidates for hybrid fusion) are kept.
 
+## Clarifications
+
+### Session 2026-12-31
+
+- Q: May the top results differ from today's exhaustive ranking? → A: Yes, as long as
+  measured relevance on the benchmark is at least 95% of today's and rare-word matches
+  are never lost (FR-006, SC-003).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Keyword search stays fast as the index grows (Priority: P1)
@@ -155,9 +163,9 @@ clean database; it completes, prints the figures and leaves no tables behind.
 - **FR-005**: The source filter MUST keep working the same way, with the same
   guarantee as FR-004: other sources' matches MUST NOT reduce the number of matches
   returned from the selected sources.
-- **FR-006**: [NEEDS CLARIFICATION: may the top results differ from today's exhaustive
-  ranking? See Question 1.] Within that rule, the relevance measure on the benchmark
-  question set MUST meet SC-003.
+- **FR-006**: The top results MAY differ from today's exhaustive ranking, provided the
+  relevance measure on the benchmark question set meets SC-003 and no rare-word
+  question loses its relevant chunks (FR-003).
 - **FR-007**: The behaviour of other stores MUST NOT change: the in-memory keyword
   store, vector search and hybrid fusion return the same results as before.
 - **FR-008**: Startup MUST stay check-only (ADR 0005). If the improvement needs

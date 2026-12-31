@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,8 +31,8 @@
 
 ## Notes
 
-- One open question (FR-006): whether the top results may differ from today's
-  exhaustive ranking. Resolve before `/speckit-plan`.
+- FR-006 resolved 2026-12-31 (Clarifications): results may differ from today's
+  exhaustive ranking if measured relevance stays at least 95% and rare words are never lost.
 - The spec names the existing Postgres full-text engine, ADRs and config keys because
   the feature is a performance change to that component; they describe the current
   system and constraints, not a chosen implementation. How the work is bounded is left
