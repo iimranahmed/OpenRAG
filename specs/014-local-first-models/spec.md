@@ -97,7 +97,7 @@ the address tried or the missing model and the fix.
 7. **Given** a question whose prompt would exceed the model's context window, **When**
    the user asks it, **Then** OpenRAG never lets the model silently answer from a cut-off
    prompt: the passages sent are sized to fit the configured context window, and if the server
-   reports processing fewer prompt tokens than were sent, the user gets a clear error
+   reports processing clearly fewer prompt tokens than were sent, the user gets a clear error
    telling them to raise the server's context window (for Ollama,
    `OLLAMA_CONTEXT_LENGTH`) instead of an answer.
 
@@ -211,7 +211,11 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
   Docker and non-Docker runs.
 - **FR-005**: Settings written explicitly in a configuration file MUST always take
   precedence over the new defaults; configurations that name hash embeddings or the
-  Anthropic provider keep working unchanged.
+  Anthropic provider keep working unchanged. A configuration that names
+  `provider: openai` (chat or embeddings) but relies on the old default address
+  (`https://api.openai.com/v1`) and key variable now points at the local server; it fails
+  with the "is Ollama running?" error, never sends data elsewhere, and the upgrade notes
+  tell hosted-OpenAI users to write `base_url` and `api_key_env` explicitly.
 - **FR-006**: The default answer timeout MUST be long enough for a local 8B model on a
   CPU-only machine, including the first request that loads the model: the default
   `llm.timeout_seconds` is 300, and the docs suggest a lower value on GPU machines. The embedding request timeout
@@ -234,9 +238,11 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
 - **FR-012**: OpenRAG MUST NOT let a model answer from a prompt the server has silently
   truncated. A new `llm.context_tokens` setting (default 16384) states the model's
   context window; the passages sent MUST be sized so the whole prompt plus the answer
-  budget fits it; and when the server reports fewer prompt tokens than OpenRAG sent,
+  budget fits it; and when the server reports clearly fewer prompt tokens than OpenRAG
+  sent (beyond what a token estimate made without the model's tokenizer can explain),
   `/v1/query` MUST return an error (not the answer) naming the server setting to raise
-  (for Ollama, `OLLAMA_CONTEXT_LENGTH`). The setup target and docs MUST set or explain
+  (for Ollama, `OLLAMA_CONTEXT_LENGTH`). The detection threshold and its limit (a small
+  cut can go undetected) MUST be documented. The setup target and docs MUST set or explain
   `OLLAMA_CONTEXT_LENGTH` to match the default.
 - **FR-013**: Error messages MUST NOT include document text, prompts or keys.
 
@@ -293,11 +299,14 @@ notes on an install with a hash-embedded table; reach a working re-synced index.
   cause and the fix in one line; none produces an unhandled error.
 - **SC-004**: On a CPU-only machine comparable to the one used on 2026-12-31 (40–80 s per
   answer), questions under the default configuration complete without timing out.
-- **SC-005**: No answer is ever produced from a prompt the model server truncated; tests
-  show prompts are sized to the context window and a truncated prompt yields the error.
-- **SC-006**: Existing configuration files that name their providers explicitly behave
-  identically before and after the change (verified by the existing test suite with
-  explicit settings).
+- **SC-005**: With the server's window at least `llm.context_tokens`, no prompt is
+  truncated (prompts are sized to fit); with a smaller server window, a truncation of the
+  size seen with Ollama's 4k default under the default budget yields the error, never an
+  answer. Tests show both.
+- **SC-006**: Existing configuration files that name hash embeddings or the Anthropic
+  provider behave identically before and after the change (verified by the existing test
+  suite with explicit settings); files naming `provider: openai` without an address get
+  the documented local default (FR-005).
 - **SC-007**: The full automated test suite passes with no model server running and no
   network access.
 
