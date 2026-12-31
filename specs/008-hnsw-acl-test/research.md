@@ -7,9 +7,12 @@ No `NEEDS CLEARIFICATION` items. Measurements on `main` (d4d479d) against a real
 
 ## R1. How to force the HNSW path (FR-001)
 
-**Decision**: set `enable_seqscan = off` for the test's session through the DSN, so
-the store's own `search()` runs on a connection with the setting applied:
-`postgresql://...?options=-c%20enable_seqscan%3Doff`.
+**Decision**: set `enable_seqscan = off` AND `hnsw.iterative_scan = off` for the test's
+session through the DSN, so the store's own `search()` runs on a connection where only
+its own `SET hnsw.iterative_scan = relaxed_order` can turn iterative scan on (review of
+#38: pgvector 1.0 defaults it on, so without this the test would pass even if the store
+stopped setting it):
+`postgresql://...?options=-c%20enable_seqscan%3Doff%20-c%20hnsw.iterative_scan%3Doff`.
 
 **Why not a session `SET` inside the test**: the store's pool hands out connections
 from a pool, and a `SET LOCAL` outside a transaction does not stick; a DSN option
