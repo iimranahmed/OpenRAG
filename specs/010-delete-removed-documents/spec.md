@@ -80,7 +80,8 @@ source's indexed content.
   the source's name prefix and are no longer present, and MUST report how many
   documents were deleted (`deleted` in the sync result).
 - **FR-003**: Deletion MUST be scoped per source: only ids starting with
-  `<source name>:` for the source being synced.
+  `<source name>:` for the source being synced. A source name MUST NOT contain `:`
+  (it would make one source's ids a prefix of another's — review of #40).
 - **FR-004**: A connector that cannot enumerate (stubs) MUST NOT trigger deletions
   (fail-safe: unknown means "keep").
 - **FR-005**: A failed sync (e.g. source unavailable) MUST NOT delete anything.
@@ -91,6 +92,13 @@ source's indexed content.
 - **FR-008**: Automated tests MUST cover: deleting a file removes it from memory and
   pgvector stores; rename; two sources isolated; a connector without enumeration
   deletes nothing; a missing folder deletes nothing; a skipped file is not deleted.
+- **FR-009**: A renamed file keeps its mtime, so an incremental fetch skips it; a sync
+  MUST still emit a present-but-unindexed id, or the rename loses content (review).
+- **FR-010**: Documents under a folder that could not be listed MUST NOT be treated as
+  deleted (a permission problem is not a deletion); the connector exposes those prefix
+  folders, and the pipeline keeps ids under them (review).
+- **FR-011**: `document_ids()` MUST check the root first (`_check_root`), so a folder
+  that vanished mid-sync cannot look like a mass deletion (review).
 
 ### Key Entities
 
