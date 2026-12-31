@@ -44,7 +44,15 @@ from openrag.worker.pipeline import SyncResult, ingest, source_settings
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1)
-    top_k: int = Field(default=10, ge=1, le=100)
+    top_k: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description=(
+            "How many results to return. When a reranker is configured the result "
+            "count is capped at retrieval.rerank_top_k (default 8), whatever top_k says."
+        ),
+    )
 
 
 class QueryRequest(BaseModel):

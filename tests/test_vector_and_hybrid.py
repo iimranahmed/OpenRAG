@@ -245,3 +245,42 @@ async def test_outside_reranker_sees_only_visible_candidates(
     seen = " ".join(reranker.calls[0])
     assert seen and seen.startswith("lunch:")  # document ids only from the public source
     assert all("ledger:" not in cid for cid in reranker.calls[0])
+
+
+# --- Review of #39: the reranker sees the whole candidate pool, not just top_k ------------
+
+
+async def test_reranker_can_promote_a_candidate_ranked_below_top_k() -> None:
+    """With top_k=1 the reranker must still see the other candidates and be able to
+    promote one of them (review of #39, item 1)."""
+    stores = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
+    for s in stores:
+        await s.upsert(CHUNKS)
+    reranker = _FakeReranker(order=["3"])  # the candidate the fusion ranked last
+    retriever = HybridRetriever(stores, reranker=reranker, rerank_top_k=1)
+    hits = await retriever.search("retry policy", Principal(user_id="eve", groups={"sre"}), 1)
+    assert [h.chunk.id for h in hits] == ["3"]
+    assert len(reranker.calls[0]) == 3  # the whole visible pool was sent, not just 1
+
+
+def test_reranker_config_requires_a_base_url() -> None:
+    """OpenAI has no /rerank endpoint, so base_url has no default (review of #39, item 5)."""
+    from pydantic import ValidationError
+
+    from openrag.core.config import RerankerConfig
+
+    with pytest.raises(ValidationError):
+        RerankerConfig()  # type: ignore[call-arg]
+    cfg = RerankerConfig(base_url="http://localhost:8080/v1")
+    assert cfg.base_url == "http://localhost:8080/v1"
+
+
+def test_reranker_config_rejects_an_unknown_provider() -> None:
+    """An old `provider: local` config is a clear config error at load, not a startup
+    traceback (review of #39, item 2)."""
+    from pydantic import ValidationError
+
+    from openrag.core.config import RerankerConfig
+
+    with pytest.raises(ValidationError, match="Unknown reranker provider 'local'"):
+        RerankerConfig(provider="local", base_url="http://localhost:8080/v1")

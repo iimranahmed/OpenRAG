@@ -380,9 +380,9 @@ embeddings:
   batch_size: 128
 
 # reranker:                      # optional, off unless set; any OpenAI-compatible /rerank
-#   provider: openai
+#   provider: openai             # the only provider implemented
 #   model: bge-reranker-v2-m3
-#   base_url: http://localhost:8080/v1
+#   base_url: http://localhost:8080/v1   # required; OpenAI itself has no /rerank
 #   api_key_env: ""
 
 vector_store:
@@ -459,6 +459,20 @@ sources:
 
 Details: [the `access` contract](specs/001-connector-acl/contracts/source-access-config.md)
 and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
+
+#### Upgrading from a config with an old `reranker:` block
+
+A `reranker:` block from an earlier example (`provider: local`) is now rejected at
+startup (`Unknown reranker provider 'local'`). Either remove the block (reranking is off
+without it — the default) or point it at an OpenAI-compatible `/rerank` server:
+
+```yaml
+reranker:
+  provider: openai
+  model: bge-reranker-v2-m3
+  base_url: http://localhost:8080/v1   # required: the server that serves /rerank
+  api_key_env: ""                     # "" for a server that needs no key
+```
 
 #### Upgrading from a version without `access`
 

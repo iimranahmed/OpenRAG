@@ -34,16 +34,21 @@ class HybridRetriever:
     ) -> list[ScoredChunk]:
         if not self.searchers:
             return []
+        # With a reranker, fuse the whole candidate pool and cut after reranking, so a
+        # passage ranked below top_k can still be promoted (review of #39). Without one,
+        # cut at the caller's top_k as before.
+        limit = max(self.candidates, top_k) if self.reranker is not None else top_k
         if len(self.searchers) == 1:
-            fused = await self.searchers[0].search(query, principal, top_k, sources)
+            fused = await self.searchers[0].search(query, principal, limit, sources)
         else:
-            per_store = max(self.candidates, top_k)
+            per_store = max(self.candidates, limit)
             results = await asyncio.gather(
                 *(s.search(query, principal, per_store, sources) for s in self.searchers)
             )
-            fused = reciprocal_rank_fusion(results, top_k=top_k)
+            fused = reciprocal_rank_fusion(results, top_k=limit)
         if self.reranker is None:
             return fused
         if not fused:
             return []
+        # The result count is capped at rerank_top_k (documented on SearchRequest.top_k).
         return await self.reranker.rerank(query, fused, min(self.rerank_top_k, len(fused)))

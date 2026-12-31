@@ -46,7 +46,9 @@ def _client(
 
 async def test_rerank_sends_the_query_documents_and_top_n() -> None:
     calls: list[dict[str, object]] = []
-    r = OpenAICompatibleReranker("rerank-m", client=_client(calls, results=[]))
+    r = OpenAICompatibleReranker(
+        "rerank-m", client=_client(calls, results=[{"index": 0, "relevance_score": 0.5}])
+    )
     await r.rerank("what is the retry policy", _hits(3), 2)
     assert calls[0]["model"] == "rerank-m"
     assert calls[0]["query"] == "what is the retry policy"
@@ -112,3 +114,32 @@ async def test_rerank_network_error_raises_rerank_error() -> None:
     r = OpenAICompatibleReranker("rerank-m", client=client)
     with pytest.raises(RerankError, match="rerank"):
         await r.rerank("q", _hits(1), 1)
+
+
+# --- Review of #39: bad replies are errors; duplicates are dropped ------------------------
+
+
+async def test_empty_results_list_is_a_rerank_error() -> None:
+    """An empty results list is a bad reply, not 'no results' (review of #39, item 3)."""
+    r = OpenAICompatibleReranker("rerank-m", client=_client([], results=[]))
+    with pytest.raises(RerankError, match="no usable results"):
+        await r.rerank("q", _hits(3), 2)
+
+
+async def test_only_unknown_indices_is_a_rerank_error() -> None:
+    r = OpenAICompatibleReranker(
+        "rerank-m", client=_client([], results=[{"index": 9, "relevance_score": 0.9}])
+    )
+    with pytest.raises(RerankError, match="no usable results"):
+        await r.rerank("q", _hits(2), 2)
+
+
+async def test_repeated_index_returns_the_chunk_once() -> None:
+    results = [
+        {"index": 1, "relevance_score": 0.9},
+        {"index": 1, "relevance_score": 0.8},
+        {"index": 0, "relevance_score": 0.2},
+    ]
+    r = OpenAICompatibleReranker("rerank-m", client=_client([], results=results))
+    out = await r.rerank("q", _hits(3), 5)
+    assert [h.chunk.id for h in out] == ["c1", "c0"]

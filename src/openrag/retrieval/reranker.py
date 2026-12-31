@@ -59,13 +59,22 @@ class OpenAICompatibleReranker:
             scored = [(int(r["index"]), float(r["relevance_score"])) for r in results]
         except (ValueError, KeyError, TypeError) as exc:
             raise RerankError(f"Reranker '{self.model}' sent an unexpected reply") from exc
+        if not isinstance(results, list):
+            raise RerankError(f"Reranker '{self.model}' sent an unexpected reply")
         ranked = sorted(scored, key=lambda pair: pair[1], reverse=True)
         out: list[ScoredChunk] = []
+        seen: set[int] = set()
         for index, score in ranked:
-            if 0 <= index < len(chunks):
-                out.append(ScoredChunk(chunk=chunks[index].chunk, score=score, retriever="rerank"))
+            if not 0 <= index < len(chunks) or index in seen:
+                continue  # unknown index, or a repeated one: never return a chunk twice
+            seen.add(index)
+            out.append(ScoredChunk(chunk=chunks[index].chunk, score=score, retriever="rerank"))
             if len(out) >= top_k:
                 break
+        if not out:
+            # A reply that yields nothing (empty list, or only unknown indices) is a bad
+            # reply, not "no results" — do not silently drop every candidate (#39).
+            raise RerankError(f"Reranker '{self.model}' returned no usable results")
         return out
 
     async def close(self) -> None:
