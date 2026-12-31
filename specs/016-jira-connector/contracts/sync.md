@@ -1,0 +1,50 @@
+# Contract: syncing a Jira source
+
+`POST /v1/sources/{name}/sync[?full=true]` and `openrag sync <name> [--full]`, as for
+every source. Jira sources stop returning 501.
+
+## Success (200)
+
+```json
+{
+  "source": "payments-jira",
+  "documents": 1203,
+  "chunks": 4410,
+  "cursor": "2026-12-31T09:14:02Z|perm=3f9c…",
+  "skipped_count": 2,
+  "skipped": [
+    {"path": "OPS", "reason": "permission_unresolved"},
+    {"path": "PAY-77 comment 10071", "reason": "permission_unresolved"}
+  ]
+}
+```
+
+- `documents` counts issue documents plus restricted-comment documents written.
+- `reason` gains `permission_unresolved` (additive change to spec 002's contract; the
+  other reasons are unchanged). Paths for Jira are a project key, an issue key, or
+  `<issue key> comment <id>` ([data-model.md](../data-model.md) SkippedItem).
+- `cursor` format: [data-model.md](../data-model.md) Cursor. Clients treat it as opaque.
+
+## Whole-source errors (409 `SourceUnavailable`; CLI exit status 1)
+
+Detected before any document is written, except the last row. The stored cursor is
+unchanged in every case.
+
+| Situation | `detail` (after `Source 'payments-jira': <location> `) |
+|---|---|
+| token variable unset or empty | `environment variable JIRA_TOKEN is not set (the Jira API token)` |
+| site unreachable / DNS / TLS | `is not reachable: <error class>` |
+| 401/403 from `/myself` | `rejected the credentials for openrag-bot@example.com: check auth.email and the API token` |
+| missing global `ADMINISTER` | `the account needs the "Administer Jira" global permission to read permission schemes and issue security levels` |
+| project unknown or not browsable | `project PAY does not exist or the account cannot browse it` |
+| team-managed project | `project PAY is team-managed; only company-managed projects are supported yet` |
+| retries exhausted mid-sync | `stopped responding after 5 attempts (<status>); documents synced so far are kept and the next sync resumes from the last cursor` |
+
+The location is the site URL. The token value never appears.
+
+## Log
+
+- One WARNING per skipped item: `source <name>: skipped <path> (permission_unresolved: <holder type>[ <parameter>])`.
+- One INFO line per sync when user grants were dropped for hidden emails:
+  `source <name>: <n> user grants dropped (email not visible); those users keep access through groups`.
+- Retries: one WARNING per retried request with status and wait time.

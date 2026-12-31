@@ -217,8 +217,8 @@ index is unchanged.
   with a reason telling the operator to set it.
 - **FR-010b**: Jira users MUST be matched to OpenRAG users by email address, and Jira
   groups to OpenRAG groups by group name, unchanged. A user grant whose email Jira does
-  not reveal MUST be dropped (narrowing access) and counted in the sync result; it MUST
-  NOT cause wider access.
+  not reveal MUST be dropped (narrowing access) and logged with a per-sync count of
+  dropped users; it MUST NOT cause wider access.
 - **FR-011**: A sync MUST detect changes to the permissions that determine access
   (project browse grants, role membership, security level members, and group
   membership where it is mirrored) and re-apply access to every affected issue, even
