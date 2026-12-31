@@ -1158,7 +1158,11 @@ def test_query_end_to_end_on_pgvector_respects_permissions(two_sources) -> None:
             assert any(x["document_id"].startswith("ledger:") for x in member["citations"])
     finally:
         with connect(PG_URL, autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_search_filters_by_source_in_the_query(store) -> None:  # type: ignore[no-untyped-def]
