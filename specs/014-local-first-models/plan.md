@@ -97,7 +97,7 @@ src/openrag/
 │   ├── llm_openai.py              # messages naming base_url / model / timeout; usage check
 │   └── answerer.py                # passage budget from llm.context_tokens
 ├── api/app.py                     # map new errors; EmbeddingUnavailable → 503 on search/sync/query
-└── cli.py                         # one-line EmbeddingUnavailable message
+└── cli.py                         # one-line EmbeddingUnavailable message; `openrag models` (R7)
 
 tests/
 ├── conftest.py                    # explicit hash/fake config helper; guard against port 11434

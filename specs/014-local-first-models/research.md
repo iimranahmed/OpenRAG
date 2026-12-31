@@ -135,6 +135,9 @@ PR #31 on 2026-12-31 (Ollama 0.40.26, `llama3.1:8b`, CPU-only Intel Mac).
   and print how to start Ollama with `OLLAMA_CONTEXT_LENGTH=16384`; otherwise print
   install instructions per platform (the official app or release archive from
   ollama.com; no Homebrew or admin rights required). `make help` lists targets.
+  The model names come from a small `openrag models` CLI subcommand that loads the
+  configuration and prints the chat and embedding model names, so the Makefile doesn't
+  parse YAML itself.
 - **Rationale**: The 2026-12-31 install showed Homebrew can fail on Intel Macs without
   admin rights; the official archive works without either. Reading model names from the
   config keeps the target right after a user changes models.
