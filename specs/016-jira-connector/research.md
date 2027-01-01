@@ -277,5 +277,5 @@ R3–R5 (how connectors mirror a source's own permission model into the OR-only 
 materialising "both must hold" intersections, identity matching by email, fail closed
 on unresolved grants) set the pattern Confluence and later connectors follow, so they
 are recorded as a new ADR in this PR (constitution, Development Workflow step 3):
-**ADR 0012 "Mirror source permission models into ACLs"** (renumber at merge if another
-PR takes 0012 first).
+**ADR 0013 "Mirror source permission models into ACLs"** (renumber at merge if another
+PR takes 0013 first).

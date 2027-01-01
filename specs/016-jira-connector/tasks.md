@@ -29,8 +29,8 @@ restricted comments are not indexed in US1).
 
 **Purpose**: module layout only; no behaviour.
 
-- [ ] T001 Create package skeletons `src/openrag/connectors/atlassian/__init__.py` and `src/openrag/connectors/jira/__init__.py` (move the stub from `src/openrag/connectors/jira.py` into the package, delete `jira.py`, keep `@register(SourceType.JIRA)` and the import in `src/openrag/connectors/__init__.py` working); run the existing suite to confirm nothing changed
-- [ ] T002 [P] Create the simulated Jira skeleton `tests/fake_jira.py`: an in-memory model (sites, projects with `style`, issues, comments, users with optional email, groups, roles, permission schemes, security schemes) served through `httpx.MockTransport`, with a request log and injectable error responses; endpoints are added by later tasks
+- [X] T001 Create package skeletons `src/openrag/connectors/atlassian/__init__.py` and `src/openrag/connectors/jira/__init__.py` (move the stub from `src/openrag/connectors/jira.py` into the package, delete `jira.py`, keep `@register(SourceType.JIRA)` and the import in `src/openrag/connectors/__init__.py` working); run the existing suite to confirm nothing changed
+- [X] T002 [P] Create the simulated Jira skeleton `tests/fake_jira.py`: an in-memory model (sites, projects with `style`, issues, comments, users with optional email, groups, roles, permission schemes, security schemes) served through `httpx.MockTransport`, with a request log and injectable error responses; endpoints are added by later tasks
 
 ---
 
@@ -154,10 +154,10 @@ restricted comments are not indexed in US1).
 
 ## Phase 7: Polish & cross-cutting
 
-- [ ] T043 [P] Write `docs/adr/0012-mirror-source-permission-models.md` (research R3–R5: intersection rule, identity by email, fail closed on unresolved grants, ADMINISTER requirement) and add its row to `docs/adr/README.md`; renumber if 0012 is taken at merge
-- [ ] T044 [P] Update `docs/connectors/writing-a-connector.md`: mid-sync failures may raise `SourceUnavailable` after documents were written (research R7); shared helpers in `connectors/atlassian/`; mirroring a source permission model (link ADR 0012)
+- [ ] T043 [P] Write `docs/adr/0013-mirror-source-permission-models.md` (research R3–R5: intersection rule, identity by email, fail closed on unresolved grants, ADMINISTER requirement) and add its row to `docs/adr/README.md`; renumber if 0013 is taken at merge
+- [ ] T044 [P] Update `docs/connectors/writing-a-connector.md`: mid-sync failures may raise `SourceUnavailable` after documents were written (research R7); shared helpers in `connectors/atlassian/`; mirroring a source permission model (link ADR 0013)
 - [ ] T045 [P] Update `README.md` (Jira row in "What works today": Cloud, company-managed projects, permission mirroring; limits: deletions via #6, attachments via #9, team-managed and Data Center not yet; config example per `contracts/config.md`) and `openrag.yaml.example` (uncomment-ready Jira block with `auth.email`, `secret_ref`, `logged_in_group`)
-- [ ] T046 [P] Update `docs/feature-breakdown.md` (#7 done, ADR 0012) and add the spec 002 sync-result contract note that `reason` may be `permission_unresolved` in `specs/002-skip-binary-files/contracts/sync-result.md`
+- [ ] T046 [P] Update `docs/feature-breakdown.md` (#7 done, ADR 0013) and add the spec 002 sync-result contract note that `reason` may be `permission_unresolved` in `specs/002-skip-binary-files/contracts/sync-result.md`
 - [ ] T047 Run `make lint typecheck test` and `make test-integration` three times in a row; confirm no leftover test tables; walk through `quickstart.md` section 1
 - [ ] T048 Open follow-up issues: team-managed projects, Jira Data Center, webhooks for near-real-time sync
 

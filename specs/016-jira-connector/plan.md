@@ -58,7 +58,7 @@ from config; Jira is contacted only by a sync).
 | IV. Check-only startup | No schema change; nothing at startup talks to Jira. | ✅ |
 | V. Simplicity and honesty | No Jira SDK; only Jira-needed Atlassian pieces; README marks Jira as working with stated limits (Cloud only, company-managed only, deletions via #6). | ✅ |
 | Security constraints | Token from env var named in config; never in logs, errors or documents. | ✅ |
-| Workflow: ADR for project-wide decisions | Permission-model mirroring (intersection, identity by email, fail closed) → new ADR 0012 in this PR. | ✅ (task) |
+| Workflow: ADR for project-wide decisions | Permission-model mirroring (intersection, identity by email, fail closed) → new ADR 0013 in this PR. | ✅ (task) |
 
 Re-check after Phase 1 design: unchanged, all ✅. One deliberate deviation, recorded in
 research R7: a mid-sync failure (retries exhausted) raises `SourceUnavailable` after
@@ -110,7 +110,7 @@ tests/
 ├── test_config.py               # Jira config validation (extend)
 └── test_pgvector.py             # end-to-end permission enforcement on pgvector (extend)
 docs/
-├── adr/0012-mirror-source-permission-models.md   # NEW
+├── adr/0013-mirror-source-permission-models.md   # NEW
 ├── adr/README.md                                 # index row
 └── connectors/writing-a-connector.md             # mid-sync failure sentence; shared atlassian helpers
 README.md, openrag.yaml.example, docs/feature-breakdown.md
