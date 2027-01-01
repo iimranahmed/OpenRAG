@@ -115,7 +115,8 @@ async def test_anthropic_error_mapping(
 
 async def test_anthropic_without_credentials_is_not_configured(no_llm_credentials: None) -> None:
     llm = AnthropicLLM(LLMConfig(timeout_seconds=5, max_retries=0))  # real SDK client, built lazily
-    with pytest.raises(LLMNotConfigured, match="ANTHROPIC_API_KEY"):
+    # Names .env for Docker, where an `ant auth login` profile on the host isn't visible.
+    with pytest.raises(LLMNotConfigured, match=r"ANTHROPIC_API_KEY \(in Docker, in \.env\)"):
         await llm.complete("s", "p")  # fails before any network call
     await llm.close()
 

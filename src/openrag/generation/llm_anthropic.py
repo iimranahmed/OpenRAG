@@ -29,7 +29,12 @@ if TYPE_CHECKING:
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _FINISHED = frozenset({"end_turn", "stop_sequence"})  # stop reasons of a whole answer
-_NOT_CONFIGURED = "Language model not configured: set ANTHROPIC_API_KEY (or run `ant auth login`)"
+# `ant auth login` stores a profile on the host, which a container can't see: name .env
+# for Docker and keep the sign-in option for local runs (review of the T040 check, #32).
+_NOT_CONFIGURED = (
+    "Language model not configured: set ANTHROPIC_API_KEY (in Docker, in .env), "
+    "or run `ant auth login` when running OpenRAG outside Docker"
+)
 _BUSY_STATUSES = {429, 503, 529}
 
 
