@@ -16,6 +16,12 @@ Each item gains `last_sync` (null when never synced, or when the index was rebui
 - Unchanged response body (`SyncResult`).
 - Without `full`, continues from the stored position, also after a restart.
 - `full=true` ignores the stored position; the new one is stored afterwards.
-- **New `409 Conflict`** when a sync of the same source is already running (on any
+- Without `full`, the stored position is also ignored when the source's settings
+  (type, options, access) or OpenRAG's indexing version changed since it was stored.
+- **New `423 Locked`** when a sync of the same source is already running (on any
   instance sharing the index): `{"detail": "A sync of source 'docs' is already in progress"}`.
+  (`409` stays reserved for "the source itself needs fixing", spec 004.)
+- **New `503 Service Unavailable`** when the sync ran but its position couldn't be saved
+  safely: its lock's database connection was lost, or the index was rebuilt meanwhile.
+  The previous position stays; run the sync again.
 - On any error (4xx/5xx) the stored position and `last_sync` are unchanged.

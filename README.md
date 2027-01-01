@@ -520,7 +520,7 @@ operator action (it will be limited to operators once real authentication lands,
 | `POST` | `/v1/search` | Retrieval only; returns ranked chunks |
 | `GET` | `/v1/sources` | List configured sources and sync status |
 | `POST` | `/v1/sources` | Register a new source |
-| `POST` | `/v1/sources/{id}/sync` | Trigger a sync (`409` if that source is already syncing) |
+| `POST` | `/v1/sources/{id}/sync` | Trigger a sync (`423` if that source is already syncing) |
 | `DELETE` | `/v1/sources/{id}` | Remove a source and its indexed data |
 | `GET` | `/v1/documents/{id}` | Fetch a document and its chunks (the caller's visible chunks; 404 if unknown or hidden) |
 | `POST` | `/v1/feedback` | Submit answer feedback (👍 / 👎, corrections) |
