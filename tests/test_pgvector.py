@@ -963,6 +963,24 @@ async def test_changed_model_of_the_same_size_is_refused(built_with: str, now: s
         assert built_with in msg and now in msg and "DROP TABLE" in msg
 
 
+async def test_table_built_with_the_old_default_is_refused_under_the_new_one() -> None:
+    """Spec 014 US4: upgrading from hash (256) to the local default (nomic-embed-text, 768)
+    names both models and sizes and says to drop the table and sync again."""
+    from openrag.core.config import EmbeddingConfig
+    from openrag.indexing.factory import build_embedder
+    from openrag.indexing.pgvector import SchemaMismatchError
+
+    async with _table() as t:
+        await _open(t, build_embedder(EmbeddingConfig(provider="hash")))
+        new_default = build_embedder(EmbeddingConfig())  # opening never embeds (no network)
+        with pytest.raises(SchemaMismatchError) as exc:
+            await _open(t, new_default)
+        msg = str(exc.value)
+        assert "256" in msg and "768" in msg and "openai/nomic-embed-text" in msg
+        assert "DROP TABLE" in msg
+        await new_default.close()  # type: ignore[attr-defined]
+
+
 async def test_size_and_model_changed_are_reported_together() -> None:
     from openrag.indexing.pgvector import SchemaMismatchError
 

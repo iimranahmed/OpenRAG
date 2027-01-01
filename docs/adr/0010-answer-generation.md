@@ -1,6 +1,6 @@
 # 0010. Answer generation: grounded prompts, numbered citations, pluggable providers
 
-- **Status:** Accepted
+- **Status:** Accepted; default provider amended by [ADR 0012](0012-local-first-models.md)
 - **Date:** 2026-12-28
 - **Related:** [#3](https://github.com/iimranahmed/OpenRAG/issues/3), [spec 003](../../specs/003-answer-generation/spec.md), [ADR 0002](0002-enforce-permissions-in-the-store-query.md), [#30](https://github.com/iimranahmed/OpenRAG/issues/30)
 

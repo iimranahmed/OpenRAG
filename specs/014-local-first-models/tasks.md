@@ -117,16 +117,16 @@ description: "Tasks for 014 local-first models"
 
 ### Tests for User Story 4 (write first) ⚠️
 
-- [ ] T032 [P] [US4] Test in tests/test_config.py (or a small tests/test_makefile.py) that the models `make models` would pull are read from the loaded config with fallback to the defaults (test the helper the target calls, e.g. `openrag models` CLI subcommand printing the two model names), without running Ollama
-- [ ] T033 [P] [US4] Test in tests/test_pgvector.py (real pgvector) that a table created with `hash`/256 is refused at startup under the new default embeddings with the #22 message naming drop + re-sync
+- [X] T032 [P] [US4] Test in tests/test_config.py (or a small tests/test_makefile.py) that the models `make models` would pull are read from the loaded config with fallback to the defaults (test the helper the target calls, e.g. `openrag models` CLI subcommand printing the two model names), without running Ollama
+- [X] T033 [P] [US4] Test in tests/test_pgvector.py (real pgvector) that a table created with `hash`/256 is refused at startup under the new default embeddings with the #22 message naming drop + re-sync
 
 ### Implementation for User Story 4
 
-- [ ] T034 [US4] Add an `openrag models` CLI subcommand in src/openrag/cli.py that prints the configured chat and embedding model names (used by the Makefile)
-- [ ] T035 [US4] Add `models` and `help` targets to Makefile (research R7): pull the configured models when `ollama` (or `$OLLAMA_BIN`) is available, print how to start Ollama with `OLLAMA_CONTEXT_LENGTH=16384`, otherwise print per-platform install instructions (no Homebrew/admin needed)
-- [ ] T036 [US4] Rewrite README.md Quick start local-first (install Ollama, `make models`, start with `OLLAMA_CONTEXT_LENGTH`, `make up`, ask), state the speed/quality trade-off and timeouts for CPU vs GPU, show the Claude opt-in, add upgrade notes (old hash tables: drop or new table, re-sync; hosted OpenAI users must now write `base_url`/`api_key_env`), the Linux `OLLAMA_HOST` note, the truncation-check limit, and update "What works today" and the providers table near line 367
-- [ ] T037 [P] [US4] Write docs/adr/0012-local-first-models.md (research R9) and add it to docs/adr/README.md; note in docs/adr/0010-answer-generation.md that 0012 amends its default provider
-- [ ] T038 [P] [US4] Update docs/feature-breakdown.md for #32
+- [X] T034 [US4] Add an `openrag models` CLI subcommand in src/openrag/cli.py that prints the configured chat and embedding model names (used by the Makefile)
+- [X] T035 [US4] Add `models` and `help` targets to Makefile (research R7): pull the configured models when `ollama` (or `$OLLAMA_BIN`) is available, print how to start Ollama with `OLLAMA_CONTEXT_LENGTH=16384`, otherwise print per-platform install instructions (no Homebrew/admin needed)
+- [X] T036 [US4] Rewrite README.md Quick start local-first (install Ollama, `make models`, start with `OLLAMA_CONTEXT_LENGTH`, `make up`, ask), state the speed/quality trade-off and timeouts for CPU vs GPU, show the Claude opt-in, add upgrade notes (old hash tables: drop or new table, re-sync; hosted OpenAI users must now write `base_url`/`api_key_env`), the Linux `OLLAMA_HOST` note, the truncation-check limit, and update "What works today" and the providers table near line 367
+- [X] T037 [P] [US4] Write docs/adr/0012-local-first-models.md (research R9) and add it to docs/adr/README.md; note in docs/adr/0010-answer-generation.md that 0012 amends its default provider
+- [X] T038 [P] [US4] Update docs/feature-breakdown.md for #32
 
 **Checkpoint**: README alone gets a new user to a cited answer.
 
