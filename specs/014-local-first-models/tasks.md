@@ -18,7 +18,7 @@ description: "Tasks for 014 local-first models"
 
 ## Phase 1: Setup
 
-- [X] T001 Confirm the baseline on `main` passes in this branch: `make test lint typecheck` and `make test-integration`; note the counts in the PR description
+- [X] T001 Confirm the baseline on `main` passes in this branch: `make test lint typecheck` and `make test-integration`; note the counts in the PR description — baseline 2027-01-01: lint clean, 241 unit (58 skipped), 299 Postgres
 
 ---
 
@@ -134,9 +134,9 @@ description: "Tasks for 014 local-first models"
 
 ## Phase 7: Polish & cross-cutting
 
-- [ ] T039 Run `make test lint typecheck` and `make test-integration` three times in a row; confirm no leftover tables and that the port-11434 guard never fired
-- [ ] T040 Manual validation per quickstart.md on a machine with Ollama (default stack, first-run errors, Claude opt-in, upgrade); record timings and results in the PR description
-- [ ] T041 Update specs/003-answer-generation/contracts/query-api.md to point at contracts/errors-api.md for the changed 502→503 row
+- [X] T039 Run `make test lint typecheck` and `make test-integration` three times in a row; confirm no leftover tables and that the port-11434 guard never fired
+- [ ] T040 Manual validation per quickstart.md on a machine with Ollama (default stack, first-run errors, Claude opt-in, upgrade); record timings and results in the PR description — **open**: needs the user's Ollama (and `nomic-embed-text` pulled); not run by the agent
+- [X] T041 Update specs/003-answer-generation/contracts/query-api.md to point at contracts/errors-api.md for the changed 502→503 row
 
 ---
 
