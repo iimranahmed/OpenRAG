@@ -180,7 +180,7 @@ _ALLOWED_ALGORITHMS = frozenset(
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
-def _check_provider_url(url: str) -> str:
+def check_provider_url(url: str) -> str:
     """HTTPS only, except a local test provider on localhost (research R2)."""
     parsed = urlsplit(url)
     if parsed.scheme == "https" and parsed.hostname:
@@ -209,7 +209,7 @@ class OIDCConfig(BaseModel):
     @field_validator("issuer", "jwks_url")
     @classmethod
     def _provider_url(cls, url: str | None) -> str | None:
-        return None if url is None else _check_provider_url(url)
+        return None if url is None else check_provider_url(url)
 
     @field_validator("audience")
     @classmethod

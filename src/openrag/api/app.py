@@ -13,10 +13,12 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from openrag import __version__
-from openrag.auth import Authenticator, build_authenticator
+from openrag.auth import Authenticator, AuthError, ProviderUnavailable, build_authenticator
+from openrag.auth.errors import ADMIN_REQUIRED, RETRY_AFTER_SECONDS
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
@@ -91,6 +93,13 @@ async def caller(
     return await authenticator.authenticate(authorization, x_openrag_user, x_openrag_groups)
 
 
+async def admin_caller(who: Annotated[Principal, Depends(caller)]) -> Principal:
+    """An administrator (spec 017 US4): 403 for anyone else; dev mode makes everyone one."""
+    if not who.admin:
+        raise HTTPException(403, ADMIN_REQUIRED)
+    return who
+
+
 def _status_for(error: GenerationError) -> int:
     if isinstance(error, LLMUnavailable):
         return error.status
@@ -132,6 +141,23 @@ def create_app(
             await authenticator.aclose()
 
     app = FastAPI(title="OpenRAG", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(AuthError)
+    async def unauthenticated(_: Request, exc: AuthError) -> JSONResponse:
+        return JSONResponse(
+            {"detail": exc.reason},
+            status_code=401,
+            headers={"WWW-Authenticate": exc.www_authenticate()},
+        )
+
+    @app.exception_handler(ProviderUnavailable)
+    async def provider_unavailable(_: Request, exc: ProviderUnavailable) -> JSONResponse:
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=503,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        )
+
     app.state.config = config
     app.state.writers = index.writers
     app.state.retriever = HybridRetriever(index.searchers, config.retrieval.top_k)
@@ -153,10 +179,12 @@ def create_app(
 
     @app.get("/v1/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+        return {"status": "ok", "version": __version__, "auth": authenticator.mode}
 
     @app.get("/v1/sources")
-    async def list_sources(request: Request) -> list[SourceInfo]:
+    async def list_sources(
+        request: Request, _: Annotated[Principal, Depends(admin_caller)]
+    ) -> list[SourceInfo]:
         stored = await states(request).all()
         out = []
         for s in cfg(request).sources:
@@ -176,7 +204,12 @@ def create_app(
         return out
 
     @app.post("/v1/sources/{name}/sync")
-    async def sync_source(name: str, request: Request, full: bool = False) -> SyncResult:
+    async def sync_source(
+        name: str,
+        request: Request,
+        _: Annotated[Principal, Depends(admin_caller)],
+        full: bool = False,
+    ) -> SyncResult:
         source = next((s for s in cfg(request).sources if s.name == name), None)
         if source is None:
             raise HTTPException(404, f"Unknown source '{name}'")

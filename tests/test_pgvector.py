@@ -1295,3 +1295,42 @@ async def test_caller_without_a_user_name_sees_public_and_group_rows_only(store,
     hits = await searcher.search("retry policy", Principal(user_id=None), 10)
     assert {h.chunk.id for h in hits} == {"pub"}
     assert await store.document_chunks("d3", Principal(user_id=None)) == []
+
+
+@pytest.mark.parametrize("mode", ["vector", "keyword", "hybrid"])
+async def test_token_identities_see_exactly_their_documents(store, mode) -> None:  # type: ignore[no-untyped-def]
+    """Spec 017 SC-003: identities built from token claims, against real Postgres."""
+    from openrag.auth.identity import principal_from_claims
+    from openrag.core.config import AuthConfig
+
+    auth = AuthConfig.model_validate(
+        {
+            "mode": "secured",
+            "oidc": {"issuer": "https://login.example.test", "audience": "openrag"},
+            "group_map": {"Payments Team": "payments"},
+        }
+    )
+    await store.upsert(
+        [
+            chunk("user", "d-user", "quarterly notes alice", ACL(users={"alice@acme.test"})),
+            chunk("group", "d-group", "quarterly notes payments", ACL(groups={"payments"})),
+            chunk("pub", "d-pub", "quarterly notes everyone", ACL(public=True)),
+        ]
+    )
+    cases = [
+        ({"email": "Alice@Acme.test", "email_verified": True}, {"user", "pub"}),
+        (
+            {"email": "bob@acme.test", "email_verified": True, "groups": ["Payments Team"]},
+            {"group", "pub"},
+        ),
+        (
+            {"email": "alice@acme.test", "email_verified": False, "groups": ["payments"]},
+            {"group", "pub"},
+        ),
+        ({}, {"pub"}),
+    ]
+    searcher = _searchers(store)[mode]
+    for claims, expected in cases:
+        who = principal_from_claims({"sub": "s", **claims}, auth)
+        hits = await searcher.search("quarterly notes", who, 10)
+        assert {h.chunk.id for h in hits} == expected, claims

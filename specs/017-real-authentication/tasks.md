@@ -52,18 +52,18 @@ forged, wrong-issuer, wrong-audience, unknown-key and missing tokens, and dev he
 
 ### Tests (write first)
 
-- [ ] T012 [P] [US1] tests/test_auth_oidc.py: verification accepts a valid RS256 and ES256 token; refuses each reason in contracts/auth-api.md (missing, malformed, invalid signature, expired, not yet valid, wrong issuer, wrong audience, unknown key) with the exact `detail`; refuses `alg: none`, `HS256` signed with the public key (algorithm confusion), and an `alg` not in `OIDCConfig.algorithms` (data-model.md); honours `OIDCConfig.leeway_seconds`
-- [ ] T013 [P] [US1] tests/test_auth_oidc.py: discovery checks the document's `issuer` equals `OIDCConfig.issuer`; `OIDCConfig.jwks_url` skips discovery; keys are fetched lazily (none at construction); an unknown `kid` triggers at most one refresh per `OIDCConfig.refresh_min_seconds` (a burst of 100 forged tokens sent concurrently with `asyncio.gather` → 1 fetch); keys expire after `OIDCConfig.cache_seconds`; rotated keys are picked up without a restart; provider down → `ProviderUnavailable`, never acceptance
-- [ ] T014 [P] [US1] tests/test_api_auth.py: secured mode with OIDC — `/v1/search`, `/v1/query` (fake LLM) and `/v1/documents/{id}` return 401 with the `WWW-Authenticate` header for each refusal reason, 503 with `Retry-After: 30` when the provider is down, 200 with a valid token; dev headers alone → 401 and, alongside a valid token, don't change the identity; `/v1/health` is 200 without a token; an unauthenticated request to an unknown document or source is 401, not 404 (FR-012)
-- [ ] T015 [P] [US1] tests/test_api_auth.py: permission test — with content restricted to `payments` and to `alice@acme.test`, a valid token for a `payments` member sees the group content only, a non-member sees neither, and restricted text never reaches the fake LLM's prompt (Principle I)
+- [X] T012 [P] [US1] tests/test_auth_oidc.py: verification accepts a valid RS256 and ES256 token; refuses each reason in contracts/auth-api.md (missing, malformed, invalid signature, expired, not yet valid, wrong issuer, wrong audience, unknown key) with the exact `detail`; refuses `alg: none`, `HS256` signed with the public key (algorithm confusion), and an `alg` not in `OIDCConfig.algorithms` (data-model.md); honours `OIDCConfig.leeway_seconds`
+- [X] T013 [P] [US1] tests/test_auth_oidc.py: discovery checks the document's `issuer` equals `OIDCConfig.issuer`; `OIDCConfig.jwks_url` skips discovery; keys are fetched lazily (none at construction); an unknown `kid` triggers at most one refresh per `OIDCConfig.refresh_min_seconds` (a burst of 100 forged tokens sent concurrently with `asyncio.gather` → 1 fetch); keys expire after `OIDCConfig.cache_seconds`; rotated keys are picked up without a restart; provider down → `ProviderUnavailable`, never acceptance
+- [X] T014 [P] [US1] tests/test_api_auth.py: secured mode with OIDC — `/v1/search`, `/v1/query` (fake LLM) and `/v1/documents/{id}` return 401 with the `WWW-Authenticate` header for each refusal reason, 503 with `Retry-After: 30` when the provider is down, 200 with a valid token; dev headers alone → 401 and, alongside a valid token, don't change the identity; `/v1/health` is 200 without a token; an unauthenticated request to an unknown document or source is 401, not 404 (FR-012)
+- [X] T015 [P] [US1] tests/test_api_auth.py: permission test — with content restricted to `payments` and to `alice@acme.test`, a valid token for a `payments` member sees the group content only, a non-member sees neither, and restricted text never reaches the fake LLM's prompt (Principle I)
 
 ### Implementation
 
-- [ ] T016 [US1] src/openrag/auth/errors.py: `AuthError(reason)` with the reasons of contracts/auth-api.md, `ProviderUnavailable`; mapping to 401 (with `WWW-Authenticate`) and 503 (with `Retry-After`)
-- [ ] T017 [US1] src/openrag/auth/oidc.py: discovery, `KeySet` cache and rate-limited refresh guarded by an `asyncio.Lock` so concurrent unknown-`kid` requests share one fetch (FR-013), with the app's async `httpx` client, HTTPS rule for `OIDCConfig.issuer`/`OIDCConfig.jwks_url`, and `verify(token) -> claims` with PyJWT (explicit key, algorithm allow-list, issuer, audience, leeway, required claims) per research R2–R3
-- [ ] T018 [US1] src/openrag/auth/__init__.py: `Authenticator` for secured mode that reads `Authorization: Bearer`, verifies JWT-shaped values with oidc.py, and returns a `Principal(method="oidc")` built by identity.py (user and groups filled in US2; until then user from `email` only if verified, no groups)
-- [ ] T019 [US1] src/openrag/api/app.py: secured-mode `caller` uses the authenticator on `/v1/search`, `/v1/query`, `/v1/documents/{id}`; exception handlers for `AuthError`/`ProviderUnavailable`; the httpx client is closed in the lifespan
-- [ ] T020 [US1] Logging: each refusal logs reason, `iss`, `kid`, `sub` at INFO/WARNING; never the token (src/openrag/auth/oidc.py, __init__.py)
+- [X] T016 [US1] src/openrag/auth/errors.py: `AuthError(reason)` with the reasons of contracts/auth-api.md, `ProviderUnavailable`; mapping to 401 (with `WWW-Authenticate`) and 503 (with `Retry-After`)
+- [X] T017 [US1] src/openrag/auth/oidc.py: discovery, `KeySet` cache and rate-limited refresh guarded by an `asyncio.Lock` so concurrent unknown-`kid` requests share one fetch (FR-013), with the app's async `httpx` client, HTTPS rule for `OIDCConfig.issuer`/`OIDCConfig.jwks_url`, and `verify(token) -> claims` with PyJWT (explicit key, algorithm allow-list, issuer, audience, leeway, required claims) per research R2–R3
+- [X] T018 [US1] src/openrag/auth/__init__.py: `Authenticator` for secured mode that reads `Authorization: Bearer`, verifies JWT-shaped values with oidc.py, and returns a `Principal(method="oidc")` built by identity.py (user and groups filled in US2; until then user from `email` only if verified, no groups)
+- [X] T019 [US1] src/openrag/api/app.py: secured-mode `caller` uses the authenticator on `/v1/search`, `/v1/query`, `/v1/documents/{id}`; exception handlers for `AuthError`/`ProviderUnavailable`; the httpx client is closed in the lifespan
+- [X] T020 [US1] Logging: each refusal logs reason, `iss`, `kid`, `sub` at INFO/WARNING; never the token (src/openrag/auth/oidc.py, __init__.py)
 
 **Checkpoint**: MVP — secured search with provider tokens.
 
@@ -78,14 +78,14 @@ to a configured group; tokens whose groups need mapping, don't, or are missing.
 
 ### Tests (write first)
 
-- [ ] T021 [P] [US2] tests/test_auth_identity.py: claims → `Principal` — `OIDCConfig.user_claim` lower-cased and stripped, used only when `OIDCConfig.verified_claim` is exactly `true` (missing, `false`, `"true"` → no user); `verified_claim: null` with `user_claim: upn`; `OIDCConfig.groups_claim` list / single string / other type / missing / Entra overage marker (`_claim_names.groups`, `hasgroups`) → groups or none, overage logged with `sub`; `AuthConfig.group_map` one-to-one, one-to-many, unmapped pass-through (data-model.md)
-- [ ] T022 [P] [US2] tests/test_api_auth.py: US2 acceptance scenarios 1–4 end to end (in-memory stores): `Alice@Acme.test` matches `alice@acme.test`; `Payments Team` mapped to `payments`; unverified email sees only group and public content; no email and no groups → public only
-- [ ] T023 [P] [US2] tests/test_pgvector.py: the same identities against real pgvector (vector, keyword and hybrid search): each sees exactly the expected documents, 0 extra, 0 missing (SC-003)
+- [X] T021 [P] [US2] tests/test_auth_identity.py: claims → `Principal` — `OIDCConfig.user_claim` lower-cased and stripped, used only when `OIDCConfig.verified_claim` is exactly `true` (missing, `false`, `"true"` → no user); `verified_claim: null` with `user_claim: upn`; `OIDCConfig.groups_claim` list / single string / other type / missing / Entra overage marker (`_claim_names.groups`, `hasgroups`) → groups or none, overage logged with `sub`; `AuthConfig.group_map` one-to-one, one-to-many, unmapped pass-through (data-model.md)
+- [X] T022 [P] [US2] tests/test_api_auth.py: US2 acceptance scenarios 1–4 end to end (in-memory stores): `Alice@Acme.test` matches `alice@acme.test`; `Payments Team` mapped to `payments`; unverified email sees only group and public content; no email and no groups → public only
+- [X] T023 [P] [US2] tests/test_pgvector.py: the same identities against real pgvector (vector, keyword and hybrid search): each sees exactly the expected documents, 0 extra, 0 missing (SC-003)
 
 ### Implementation
 
-- [ ] T024 [US2] src/openrag/auth/identity.py: `principal_from_claims(claims, oidc, group_map)` per research R4–R5 and data-model.md `Principal.user_id`, `Principal.groups`
-- [ ] T025 [US2] Wire identity.py into the authenticator (src/openrag/auth/__init__.py), replacing T018's interim mapping
+- [X] T024 [US2] src/openrag/auth/identity.py: `principal_from_claims(claims, oidc, group_map)` per research R4–R5 and data-model.md `Principal.user_id`, `Principal.groups`
+- [X] T025 [US2] Wire identity.py into the authenticator (src/openrag/auth/__init__.py), replacing T018's interim mapping
 
 **Checkpoint**: US1 + US2 = usable secured deployment for people.
 
@@ -99,14 +99,14 @@ to a configured group; tokens whose groups need mapping, don't, or are missing.
 
 ### Tests (write first)
 
-- [ ] T026 [P] [US3] tests/test_auth_clients.py: a matching secret yields `Principal(user_id="client:<name>", groups=ClientCredential.groups, admin=ClientCredential.admin, method="client")` (data-model.md); a wrong secret → `Unknown client credential`; matching checks every client (no early exit: assert the compare function is called once per client); `ClientCredential.secret_ref` variable missing or under 32 characters → startup error naming client and variable, not the value
-- [ ] T027 [P] [US3] tests/test_api_auth.py: client-only secured config — a client with `support` sees what a `support` member sees and nothing else; a removed client (new app from a config without it) → 401; OIDC + clients together route JWT-shaped values to OIDC and others to clients
-- [ ] T028 [P] [US3] tests/test_api_auth.py: secret scan — run every auth test path with log capture and assert no token, client secret, or SHA-256 of a secret appears in any log record or response body/header (SC-006)
+- [X] T026 [P] [US3] tests/test_auth_clients.py: a matching secret yields `Principal(user_id="client:<name>", groups=ClientCredential.groups, admin=ClientCredential.admin, method="client")` (data-model.md); a wrong secret → `Unknown client credential`; matching checks every client (no early exit: assert the compare function is called once per client); `ClientCredential.secret_ref` variable missing or under 32 characters → startup error naming client and variable, not the value
+- [X] T027 [P] [US3] tests/test_api_auth.py: client-only secured config — a client with `support` sees what a `support` member sees and nothing else; a removed client (new app from a config without it) → 401; OIDC + clients together route JWT-shaped values to OIDC and others to clients
+- [X] T028 [P] [US3] tests/test_api_auth.py: secret scan — run every auth test path with log capture and assert no token, client secret, or SHA-256 of a secret appears in any log record or response body/header (SC-006)
 
 ### Implementation
 
-- [ ] T029 [US3] src/openrag/auth/clients.py: load secrets via `ClientCredential.secret_ref` at build time, keep only SHA-256 digests, constant-time match over all clients per research R6
-- [ ] T030 [US3] src/openrag/auth/__init__.py: route non-JWT bearer values to clients.py; `secured` mode with only `clients` works without any OIDC settings
+- [X] T029 [US3] src/openrag/auth/clients.py: load secrets via `ClientCredential.secret_ref` at build time, keep only SHA-256 digests, constant-time match over all clients per research R6
+- [X] T030 [US3] src/openrag/auth/__init__.py: route non-JWT bearer values to clients.py; `secured` mode with only `clients` works without any OIDC settings
 
 ---
 
@@ -118,12 +118,12 @@ to a configured group; tokens whose groups need mapping, don't, or are missing.
 
 ### Tests (write first)
 
-- [ ] T031 [P] [US4] tests/test_api_auth.py: `POST /v1/sources/{name}/sync` and `GET /v1/sources` — member of `AuthConfig.admin_group` (after `AuthConfig.group_map`) → allowed; client with `ClientCredential.admin: true` → allowed; ordinary token or client → 403 `Administrator access required`; no token → 401; dev headers (`X-OpenRAG-User` plus `X-OpenRAG-Groups` naming the admin group) without a token → 401, never admin (SC-002); with neither admin group nor admin client configured → 403 for everyone (data-model.md)
+- [X] T031 [P] [US4] tests/test_api_auth.py: `POST /v1/sources/{name}/sync` and `GET /v1/sources` — member of `AuthConfig.admin_group` (after `AuthConfig.group_map`) → allowed; client with `ClientCredential.admin: true` → allowed; ordinary token or client → 403 `Administrator access required`; no token → 401; dev headers (`X-OpenRAG-User` plus `X-OpenRAG-Groups` naming the admin group) without a token → 401, never admin (SC-002); with neither admin group nor admin client configured → 403 for everyone (data-model.md)
 
 ### Implementation
 
-- [ ] T032 [US4] src/openrag/auth/identity.py: set `Principal.admin` from `AuthConfig.admin_group` after mapping (data-model.md)
-- [ ] T033 [US4] src/openrag/api/app.py: `admin_caller` dependency (403 unless `admin`) on the sync and sources endpoints
+- [X] T032 [US4] src/openrag/auth/identity.py: set `Principal.admin` from `AuthConfig.admin_group` after mapping (data-model.md)
+- [X] T033 [US4] src/openrag/api/app.py: `admin_caller` dependency (403 unless `admin`) on the sync and sources endpoints
 
 ---
 
@@ -135,11 +135,11 @@ to a configured group; tokens whose groups need mapping, don't, or are missing.
 
 ### Tests (write first)
 
-- [ ] T034 [P] [US5] tests/test_api_auth.py: dev mode logs a startup warning that identities are not verified; `/v1/health` returns `"auth": "dev"` in dev and `"secured"` in secured mode; dev headers set the identity exactly as before; `mode: dev` with any of `AuthConfig.oidc`, `AuthConfig.clients`, `AuthConfig.admin_group`, `AuthConfig.group_map` refuses to start (data-model.md)
+- [X] T034 [P] [US5] tests/test_api_auth.py: dev mode logs a startup warning that identities are not verified; `/v1/health` returns `"auth": "dev"` in dev and `"secured"` in secured mode; dev headers set the identity exactly as before; `mode: dev` with any of `AuthConfig.oidc`, `AuthConfig.clients`, `AuthConfig.admin_group`, `AuthConfig.group_map` refuses to start (data-model.md)
 
 ### Implementation
 
-- [ ] T035 [US5] src/openrag/api/app.py: dev-mode startup warning and the `auth` field in `/v1/health` (contracts/auth-api.md)
+- [X] T035 [US5] src/openrag/api/app.py: dev-mode startup warning and the `auth` field in `/v1/health` (contracts/auth-api.md)
 
 ---
 
