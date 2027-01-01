@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from fake_jira import TOKEN, FakeJira, group, user, user_actor
+from fake_jira import TOKEN, FakeJira, anyone, app_role, group, user, user_actor
 from jira_helpers import connector
 
 from openrag.chunking.text import TextChunker
@@ -201,3 +201,44 @@ async def test_withdrawing_an_issue_withdraws_comments_it_no_longer_lists() -> N
     await index.sync(connector(site))
     assert not await index.finds("bob@acme.test")
     assert not await index.finds("bob@acme.test", "plain")
+
+
+# --- finding 4: a project the account can no longer browse ---------------------------
+
+
+async def test_project_the_account_cannot_browse_any_more_is_withdrawn() -> None:
+    """probe1 p3: HR was public; the account loses browse on HR. Its public copies must
+    go, and PAY's narrowing in the same sync must still apply."""
+    site = FakeJira()
+    team(site)
+    site.add_group("payments", "alice", "bot")
+    pay = site.add_project("PAY", anyone())
+    site.add_project("HR", anyone())
+    site.add_issue("HR", "Salary bands", SECRET)
+    site.add_issue("PAY", "Ledger", "ledger reconciliation")
+    index = Index()
+    await index.sync(connector(site, projects=["PAY", "HR"]))
+    assert await index.finds("bob@acme.test")
+
+    site.browse = {"PAY"}
+    pay.grants = [group("payments")]
+    result = await index.sync(connector(site, projects=["PAY", "HR"]))
+    assert [(s.path, s.reason) for s in result.skipped] == [("HR", "unreadable")]
+    assert not await index.finds("bob@acme.test")
+    assert not await index.finds("alice@acme.test")
+    assert not await index.finds("bob@acme.test", "ledger reconciliation")
+
+
+async def test_unresolvable_project_withdraws_issues_jira_no_longer_lists() -> None:
+    """A project skipped as unresolved is withdrawn from the stores, including issues
+    the connector can no longer find by searching Jira."""
+    site = FakeJira()
+    team(site)
+    project = site.add_project("PAY", anyone())
+    issue = site.add_issue("PAY", "Was public", SECRET)
+    index = Index()
+    await index.sync(connector(site))
+    site.issues.remove(issue)  # no longer listed to the connector
+    project.grants = [app_role("jira-core")]
+    await index.sync(connector(site))
+    assert not await index.finds("bob@acme.test")

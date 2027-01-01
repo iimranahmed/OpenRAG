@@ -26,7 +26,7 @@ from jira_helpers import connector, jira_source, no_sleep, sync, visible
 from openrag.api.app import create_app
 from openrag.connectors.jira import JiraConnector
 from openrag.core.config import OpenRAGConfig
-from openrag.core.models import ACL
+from openrag.core.models import ACL, DocumentSelector
 
 SECRET = "Quarterly ledger reconciliation for the payments vault."
 OPEN = "The team lunch menu changes every Friday."
@@ -132,9 +132,13 @@ async def test_a_project_that_becomes_unresolvable_is_withdrawn() -> None:
     assert first[f"jira:{issue.id}"].acl.public
     project.grants = [app_role("jira-core")]
     again = await sync(connector(site))
-    doc = again[f"jira:{issue.id}"]
+    assert f"jira:{issue.id}" not in again  # withdrawn from the stores, not re-listed
+    doc = again["jira:project/PAY"]
     assert doc.metadata == {"withdrawn": True} and doc.content == ""
     assert doc.acl == ACL()
+    assert doc.replaces == DocumentSelector(
+        source_name="jira", id_prefix="jira:", metadata={"project": "PAY"}
+    )
 
 
 async def test_an_issue_no_one_can_see_is_withdrawn_not_reported() -> None:

@@ -24,6 +24,11 @@ every source. Jira sources stop returning 501.
 - `reason` gains `permission_unresolved` (additive change to spec 002's contract; the
   other reasons are unchanged). Paths for Jira are a project key, an issue key, or
   `<issue key> comment <id>` ([data-model.md](../data-model.md) SkippedItem).
+- A configured project that does not exist or that the account cannot browse is
+  reported as `{"path": "<key>", "reason": "unreadable"}`; the other projects still
+  sync, and every document indexed from it earlier is withdrawn (security review,
+  finding 4). A project whose grants or security levels can't be mirrored is reported
+  as `permission_unresolved` and withdrawn the same way.
 - `cursor` format: [data-model.md](../data-model.md) Cursor. Clients treat it as opaque.
 
 ## Whole-source errors (409 `SourceUnavailable`)
@@ -40,7 +45,6 @@ unchanged in every case.
 | site unreachable / DNS / TLS | `is not reachable: <error class>` |
 | 401/403 from `/myself` | `rejected the credentials for openrag-bot@example.com: check auth.email and the API token` |
 | missing global `ADMINISTER` | `the account needs the "Administer Jira" global permission to read permission schemes and issue security levels` |
-| project unknown or not browsable | `project PAY does not exist or the account cannot browse it` |
 | team-managed project | `project PAY is team-managed; only company-managed projects are supported yet` |
 | retries exhausted mid-sync | `stopped responding after 5 attempts (<status>); documents synced so far are kept and the next sync resumes from the last cursor` |
 

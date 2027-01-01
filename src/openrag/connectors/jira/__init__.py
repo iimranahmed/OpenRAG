@@ -45,6 +45,7 @@ from openrag.connectors.jira.documents import (
     comment_id,
     issue_document,
     parse_time,
+    project_documents,
     withdrawal,
 )
 from openrag.connectors.jira.permissions import ProjectPermissions, fingerprint, load_project
@@ -199,6 +200,7 @@ class _Run:
         self.identity = IdentityResolver(client)
         self.time_zone: str | None = None
         self.projects: dict[str, ProjectPermissions] = {}
+        self.unreadable: dict[str, str] = {}  # configured projects the account can't read
         self.group_ids: dict[str, str | None] = {}
         self.used: dict[str, str | None] = {}  # groups expanded by the intersection rule
         self.cursor: Cursor | None = None
@@ -223,20 +225,22 @@ class _Run:
                 "permission schemes and issue security levels"
             )
         for key in self.options.projects:
-            missing = self.conn._unavailable(
-                f"project {key} does not exist or the account cannot browse it"
-            )
+            # Skipped, not fatal: the other projects still sync, and whatever was indexed
+            # from this one is withdrawn (it may have been wider than Jira is now).
+            missing = "the project does not exist or the account cannot browse it"
             try:
                 project = await self.client.get_json(f"{API}/project/{key}")
                 browse = await self.client.get_json(
                     f"{API}/mypermissions", {"projectKey": key, "permissions": "BROWSE_PROJECTS"}
                 )
             except HTTPStatusError as exc:
-                if exc.status == 404:
-                    raise missing from None
-                raise
+                if exc.status != 404:
+                    raise
+                self.unreadable[key] = missing
+                continue
             if not browse["permissions"]["BROWSE_PROJECTS"]["havePermission"]:
-                raise missing
+                self.unreadable[key] = missing
+                continue
             if project.get("style", "classic") != "classic":
                 raise self.conn._unavailable(
                     f"project {key} is team-managed; only company-managed projects are "
@@ -282,11 +286,13 @@ class _Run:
             log.info("source %s: Jira permissions changed; re-indexing every issue", self.name)
 
         latest = previous.updated if incremental and previous else None
+        for key, why in self.unreadable.items():
+            self._skip(key, why, "unreadable")
+            yield self._withdraw_project(key)
         for perms in projects:
             if perms.unresolved:
                 self._skip(perms.key, perms.unresolved)
-                async for doc in self._withdraw_project(perms.key):
-                    yield doc
+                yield self._withdraw_project(perms.key)
         keys = [p.key for p in projects if not p.unresolved]
         if keys:
             jql = f"project in ({_quoted(keys)})"
@@ -310,17 +316,11 @@ class _Run:
             latest, fingerprint(projects, await self._expanded_members(groups), lig), groups
         )
 
-    async def _withdraw_project(self, key: str) -> AsyncIterator[Document]:
-        params: dict[str, str | int] = {
-            "jql": f'project = "{key}" ORDER BY key ASC',
-            "fields": "comment",
-            "maxResults": 100,
-        }
-        async for issue in self.client.paginate_token(f"{API}/search/jql", params, "issues"):
-            yield withdrawal(self.name, f"{self.name}:{issue['id']}")
-            for c in await self._comments(issue):
-                if c.get("visibility"):
-                    yield withdrawal(self.name, comment_id(self.name, issue, c))
+    def _withdraw_project(self, key: str) -> Document:
+        """Every document indexed from the project, found in the stores rather than by
+        searching Jira: the account may no longer see all (or any) of its issues."""
+        doc_id = f"{self.name}:project/{key}"
+        return withdrawal(self.name, doc_id, project_documents(self.name, key))
 
     async def _comments(self, issue: dict[str, Any]) -> list[dict[str, Any]]:
         page = (issue.get("fields") or {}).get("comment") or {}

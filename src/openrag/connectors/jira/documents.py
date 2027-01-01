@@ -148,6 +148,11 @@ def comment_documents(source: str, issue: dict[str, Any]) -> DocumentSelector:
     return DocumentSelector(source_name=source, id_prefix=f"{source}:{issue['id']}#comment-")
 
 
+def project_documents(source: str, key: str) -> DocumentSelector:
+    """Every issue and comment document of a project (issues and comments record it)."""
+    return DocumentSelector(source_name=source, id_prefix=f"{source}:", metadata={"project": key})
+
+
 def withdrawal(source: str, document_id: str, replaces: DocumentSelector | None = None) -> Document:
     """Replaces an earlier copy with nothing (FR-009a): no content, visible to no one.
     With ``replaces``, every stored document it matches goes too."""

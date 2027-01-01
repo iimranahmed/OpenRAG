@@ -12,7 +12,7 @@ from jira_helpers import connector, sync, visible
 
 from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.jira import Cursor
-from openrag.core.models import SourceType
+from openrag.core.models import DocumentSelector, SourceType
 
 
 @pytest.fixture(autouse=True)
@@ -388,14 +388,26 @@ async def test_account_without_administer_jira() -> None:
     assert 'needs the "Administer Jira" global permission' in err.reason
 
 
-@pytest.mark.parametrize("browse", [set(), None])
-async def test_unknown_or_unbrowsable_project(browse: set[str] | None) -> None:
+@pytest.mark.parametrize("browse", [{"PAY"}, None])
+async def test_unknown_or_unbrowsable_project_is_skipped_and_withdrawn(
+    browse: set[str] | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 4: one unreadable project does not stop the others; its earlier documents
+    are withdrawn from the stores (Jira can no longer list them to the connector)."""
     site = payments_site()
+    site.add_project("HR", group("payments"))
+    site.add_issue("PAY", "still synced")
     site.browse = browse
-    projects = ["PAY"] if browse is not None else ["PAY", "NOPE"]
-    err = await _fails(site, projects=projects)
-    key = "PAY" if browse is not None else "NOPE"
-    assert err.reason == f"project {key} does not exist or the account cannot browse it"
+    key = "HR" if browse is not None else "NOPE"
+    conn = connector(site, projects=["PAY", key])
+    docs = await sync(conn)
+    assert [d.metadata["key"] for d in visible(docs).values()] == ["PAY-1"]
+    assert [(s.path, s.reason) for s in conn.skipped()] == [(key, "unreadable")]
+    assert docs[f"jira:project/{key}"].replaces == DocumentSelector(
+        source_name="jira", id_prefix="jira:", metadata={"project": key}
+    )
+    assert conn.cursor() is not None
+    assert f"skipped {key} (unreadable: the project does not exist" in caplog.text
 
 
 async def test_team_managed_project() -> None:
