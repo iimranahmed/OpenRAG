@@ -652,12 +652,12 @@ def test_include_change_after_restart_indexes_newly_covered_files(
     md_only = files_source(docs_dir)
     md_only.options["include"] = ["**/*.md"]
     with pg_app(pg_table, [md_only]) as first:
-        first.post("/v1/sources/docs/sync")
+        markdown = first.post("/v1/sources/docs/sync").json()["documents"]
     with_py = files_source(docs_dir)
     with_py.options["include"] = ["**/*.md", "**/*.py"]
     with pg_app(pg_table, [with_py]) as second:  # restart with the new setting
-        everything = second.post("/v1/sources/docs/sync").json()["documents"]
-        assert everything >= 3  # a full sync: the .md files and tool.py
+        # A full sync: the Markdown files again, plus tool.py (older than the cursor).
+        assert second.post("/v1/sources/docs/sync").json()["documents"] == markdown + 1
         assert second.post("/v1/search", json={"query": "zephyr_quill"}).json()
         assert second.post("/v1/sources/docs/sync").json()["documents"] == 0  # then incremental
 
