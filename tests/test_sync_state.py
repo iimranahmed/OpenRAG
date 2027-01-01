@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from openrag.core.config import OpenRAGConfig, StoreConfig
-from openrag.core.interfaces import SyncInProgress, SyncState, SyncStateStore
+from openrag.core.interfaces import SyncInProgress, SyncInterrupted, SyncState, SyncStateStore
 from openrag.embeddings import HashEmbedder
 from openrag.indexing.factory import build_index
 from openrag.indexing.sync_state import InMemorySyncState
@@ -56,19 +56,30 @@ async def test_unknown_source_has_no_state(states: SyncStateStore) -> None:
 
 
 async def test_save_then_get(states: SyncStateStore) -> None:
-    saved = await states.save(
-        SyncState(source="docs", cursor="17|access=ab", documents=3, chunks=9, skipped=1)
-    )
+    async with states.lock("docs") as lease:
+        saved = await lease.save(
+            SyncState(
+                source="docs",
+                cursor="17|access=ab",
+                documents=3,
+                chunks=9,
+                skipped=1,
+                settings="f00d",
+            )
+        )
     got = await states.get("docs")
     assert got is not None and got == saved
     assert (got.cursor, got.documents, got.chunks, got.skipped) == ("17|access=ab", 3, 9, 1)
+    assert got.settings == "f00d"
     assert got.synced_at is not None and got.synced_at.tzinfo is not None
 
 
 async def test_save_replaces_and_all_lists_every_source(states: SyncStateStore) -> None:
-    await states.save(SyncState(source="docs", cursor="1", documents=5))
-    await states.save(SyncState(source="docs", cursor="2", documents=1))
-    await states.save(SyncState(source="repo", cursor=None))
+    async with states.lock("docs") as lease:
+        await lease.save(SyncState(source="docs", cursor="1", documents=5))
+        await lease.save(SyncState(source="docs", cursor="2", documents=1))
+    async with states.lock("repo") as lease:
+        await lease.save(SyncState(source="repo", cursor=None))
     every = await states.all()
     assert set(every) == {"docs", "repo"}
     assert (every["docs"].cursor, every["docs"].documents) == ("2", 1)
@@ -125,3 +136,71 @@ def test_state_is_durable_only_when_every_writer_is() -> None:
             keyword_store=ks,
         )
         assert type(build_index(durable).sync_state).__name__ == "PgSyncState"
+
+
+# --- Review of #36: Postgres-only failure modes
+
+
+@pytest.fixture
+async def pg_store() -> AsyncIterator[object]:
+    from openrag.indexing.pgvector import PgVectorStore
+
+    if not PG_URL:
+        pytest.skip("OPENRAG_TEST_PG_URL not set")
+    table = f"test_state_{uuid.uuid4().hex[:8]}"
+    store = PgVectorStore(PG_URL, HashEmbedder(dimensions=16), table=table, max_pool_size=2)
+    await store.open()
+    try:
+        yield store
+    finally:
+        await store.close()
+        await drop_tables(table)
+
+
+@pytest.mark.integration
+async def test_many_locks_do_not_use_up_the_pool(pg_store: object) -> None:
+    """Item 2: more syncs than pool connections must not block reads."""
+    from contextlib import AsyncExitStack
+
+    states = pg_store.sync_state()  # type: ignore[attr-defined]
+    async with AsyncExitStack() as held:
+        for i in range(5):  # pool has 2 connections
+            await held.enter_async_context(states.lock(f"s{i}"))
+        assert await asyncio.wait_for(states.all(), timeout=5) == {}
+
+
+@pytest.mark.integration
+async def test_lost_lock_stops_the_save(pg_store: object) -> None:
+    """Item 3: if the lock's connection dies, the save fails and another sync can run."""
+    from psycopg import AsyncConnection
+
+    assert PG_URL
+    states = pg_store.sync_state()  # type: ignore[attr-defined]
+    async with states.lock("docs") as lease:
+        pid = lease._conn.info.backend_pid
+        async with await AsyncConnection.connect(PG_URL, autocommit=True) as admin:
+            await admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+        async with states.lock("docs") as other:  # the lock really was released
+            await other.save(SyncState(source="docs", cursor="new"))
+        with pytest.raises(SyncInterrupted, match="sync lock"):
+            await lease.save(SyncState(source="docs", cursor="old"))
+    got = await states.get("docs")
+    assert got is not None and got.cursor == "new"  # the newer position survives
+
+
+@pytest.mark.integration
+async def test_rebuilt_index_during_a_sync_stops_the_save(pg_store: object) -> None:
+    """Item 4: a sync must not save its position against a rebuilt (empty) index."""
+    from openrag.indexing.pgvector import PgVectorStore
+
+    assert PG_URL
+    states = pg_store.sync_state()  # type: ignore[attr-defined]
+    table = pg_store.table  # type: ignore[attr-defined]
+    async with states.lock("docs") as lease:
+        await drop_tables(table)
+        second = PgVectorStore(PG_URL, HashEmbedder(dimensions=16), table=table)
+        await second.open()  # another instance starts and creates a fresh index
+        await second.close()
+        with pytest.raises(SyncInterrupted, match="rebuilt"):
+            await lease.save(SyncState(source="docs", cursor="stale"))
+    assert await states.get("docs") is None

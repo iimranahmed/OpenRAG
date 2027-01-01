@@ -25,13 +25,13 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
-from openrag.core.interfaces import Embedder, SyncInProgress, SyncState
+from openrag.core.interfaces import Embedder, SyncInProgress, SyncInterrupted, SyncState
 from openrag.core.models import ACL, Chunk, Principal, ScoredChunk
 
 try:
     import numpy as np
     from pgvector.psycopg import register_vector_async
-    from psycopg import AsyncConnection, sql
+    from psycopg import AsyncConnection, InterfaceError, OperationalError, sql
     from psycopg.types.json import Jsonb
     from psycopg_pool import AsyncConnectionPool
 except ImportError as exc:  # pragma: no cover
@@ -97,7 +97,8 @@ CREATE TABLE {state} (
     synced_at timestamptz NOT NULL DEFAULT now(),
     documents integer NOT NULL DEFAULT 0 CHECK (documents >= 0),
     chunks    integer NOT NULL DEFAULT 0 CHECK (chunks >= 0),
-    skipped   integer NOT NULL DEFAULT 0 CHECK (skipped >= 0)
+    skipped   integer NOT NULL DEFAULT 0 CHECK (skipped >= 0),
+    settings  text
 )
 """
 
@@ -210,7 +211,10 @@ class PgVectorStore:
     async def _ensure_schema(self) -> None:
         """Create the table if it's missing; otherwise check it matches the config.
 
-        On an existing table this only reads the catalog: no DDL, no table locks.
+        On an existing chunk table this only reads the catalog and never changes it. The
+        one exception to "no DDL" is the sync-state table, which is created if it is
+        missing (spec 006): it holds only sync positions, so creating it never touches
+        indexed data.
         """
         dim = self.embedder.dimensions
         t = self.table
@@ -579,20 +583,27 @@ class PgVectorStore:
 class PgSyncState:
     """Sync state in ``<table>_sync_state``, shared by every instance using the index.
 
-    ``lock`` holds a session advisory lock on a dedicated connection for the whole sync,
-    so a crashed instance never leaves a source locked (spec 006 R4).
+    ``lock`` holds a session advisory lock on its own connection, outside the pool, for
+    the whole sync: a crashed instance never leaves a source locked (spec 006 R4), and
+    many syncs at once can't use up the pool searches need (review of #36).
     """
 
     def __init__(self, store: PgVectorStore) -> None:
         self.store = store
         self._select = sql.SQL(
-            "SELECT source, cursor, documents, chunks, skipped, synced_at FROM {}"
+            "SELECT source, cursor, documents, chunks, skipped, synced_at, settings FROM {}"
         ).format(sql.Identifier(store.state_table))
 
     @staticmethod
     def _row(r: Sequence[Any]) -> SyncState:
         return SyncState(
-            source=r[0], cursor=r[1], documents=r[2], chunks=r[3], skipped=r[4], synced_at=r[5]
+            source=r[0],
+            cursor=r[1],
+            documents=r[2],
+            chunks=r[3],
+            skipped=r[4],
+            synced_at=r[5],
+            settings=r[6],
         )
 
     async def get(self, source: str) -> SyncState | None:
@@ -607,36 +618,79 @@ class PgSyncState:
             rows = await (await conn.execute(self._select)).fetchall()
         return {r[0]: self._row(r) for r in rows}
 
-    async def save(self, state: SyncState) -> SyncState:
-        query = sql.SQL(
-            "INSERT INTO {t} (source, cursor, documents, chunks, skipped, synced_at) "
-            "VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (source) DO UPDATE SET "
-            "cursor = EXCLUDED.cursor, documents = EXCLUDED.documents, "
-            "chunks = EXCLUDED.chunks, skipped = EXCLUDED.skipped, synced_at = now() "
-            "RETURNING source, cursor, documents, chunks, skipped, synced_at"
-        ).format(t=sql.Identifier(self.store.state_table))
-        params = (state.source, state.cursor, state.documents, state.chunks, state.skipped)
-        async with self.store.pool.connection() as conn:
-            row = await (await conn.execute(query, params)).fetchone()
-        assert row is not None
-        return self._row(row)
-
     @asynccontextmanager
-    async def lock(self, source: str) -> AsyncIterator[None]:
-        # Two 32-bit keys (table, source): keeps different sources from sharing a key.
-        keys = (self.store.table, source)
-        async with self.store.pool.connection() as conn:
+    async def lock(self, source: str) -> AsyncIterator[_PgLease]:
+        t = self.store.table
+        conn = await AsyncConnection.connect(self.store.dsn, autocommit=True)
+        try:
+            # Two 32-bit keys (table, source): keeps different sources from sharing a key.
+            # Also note which chunk table this sync writes to (review of #36, item 4).
             row = await (
-                await conn.execute("SELECT pg_try_advisory_lock(hashtext(%s), hashtext(%s))", keys)
+                await conn.execute(
+                    "SELECT pg_try_advisory_lock(hashtext(%s), hashtext(%s)), "
+                    "to_regclass(quote_ident(%s))::oid",
+                    (t, source, t),
+                )
             ).fetchone()
-            await conn.commit()
             if not (row and row[0]):
                 raise SyncInProgress(source)
-            try:
-                yield
-            finally:
-                await conn.execute("SELECT pg_advisory_unlock(hashtext(%s), hashtext(%s))", keys)
-                await conn.commit()
+            yield _PgLease(self, conn, source, row[1])
+        finally:
+            await conn.close()  # ends the session, which releases the lock
+
+
+class _PgLease:
+    def __init__(
+        self, states: PgSyncState, conn: AsyncConnection[Any], source: str, table_oid: Any
+    ) -> None:
+        self._states, self._conn, self._source, self._oid = states, conn, source, table_oid
+
+    async def save(self, state: SyncState) -> SyncState:
+        """Save on the lock's own connection: if the lock was lost, so is the save."""
+        store = self._states.store
+        query = sql.SQL(
+            "INSERT INTO {t} (source, cursor, documents, chunks, skipped, settings, synced_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, now()) ON CONFLICT (source) DO UPDATE SET "
+            "cursor = EXCLUDED.cursor, documents = EXCLUDED.documents, "
+            "chunks = EXCLUDED.chunks, skipped = EXCLUDED.skipped, "
+            "settings = EXCLUDED.settings, synced_at = now() "
+            "RETURNING source, cursor, documents, chunks, skipped, synced_at, settings"
+        ).format(t=sql.Identifier(store.state_table))
+        params = (
+            state.source,
+            state.cursor,
+            state.documents,
+            state.chunks,
+            state.skipped,
+            state.settings,
+        )
+        try:
+            async with self._conn.transaction():
+                # The lock startup takes to create or check the tables: the index can't
+                # be rebuilt between this check and the write.
+                await self._conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                    (f"openrag:schema:{store.table}",),
+                )
+                now = await (
+                    await self._conn.execute(
+                        "SELECT to_regclass(quote_ident(%s))::oid", (store.table,)
+                    )
+                ).fetchone()
+                if self._oid is None or now is None or now[0] != self._oid:
+                    raise SyncInterrupted(
+                        f"The index table '{store.table}' was rebuilt while source "
+                        f"'{self._source}' was syncing, so its sync position was not saved. "
+                        "Sync the source again."
+                    )
+                row = await (await self._conn.execute(query, params)).fetchone()
+        except (OperationalError, InterfaceError) as exc:  # connection lost or closed
+            raise SyncInterrupted(
+                f"Lost the database connection holding the sync lock for source "
+                f"'{self._source}', so its sync position was not saved. Sync the source again."
+            ) from exc
+        assert row is not None
+        return PgSyncState._row(row)
 
 
 class PgKeywordSearcher:

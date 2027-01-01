@@ -102,10 +102,31 @@ class SyncState:
     chunks: int = 0
     skipped: int = 0
     synced_at: datetime | None = None
+    # What the cursor was produced from: the source's type, options and access, plus
+    # the indexing version. A different value means the cursor no longer describes
+    # what is indexed, so the next sync is a full one (review of #36).
+    settings: str | None = None
 
 
 class SyncInProgress(RuntimeError):
     """Another sync of the same source is running (on any instance sharing the index)."""
+
+
+class SyncInterrupted(RuntimeError):
+    """The sync ran, but its position couldn't be saved safely: the lock was lost or
+    the index was rebuilt meanwhile. The previous position stays; run the sync again."""
+
+
+class SyncLease(Protocol):
+    """One sync's hold on a source. Saving goes through it, so a sync that lost its
+    lock, or whose index was rebuilt, can't overwrite newer state."""
+
+    async def save(self, state: SyncState) -> SyncState:
+        """Replace the source's state; returns it with ``synced_at`` filled in.
+
+        Raises :class:`SyncInterrupted` if the state can no longer be saved safely.
+        """
+        ...
 
 
 class SyncStateStore(Protocol):
@@ -115,10 +136,6 @@ class SyncStateStore(Protocol):
 
     async def all(self) -> dict[str, SyncState]: ...
 
-    async def save(self, state: SyncState) -> SyncState:
-        """Replace the source's state; returns it with ``synced_at`` filled in."""
-        ...
-
-    def lock(self, source: str) -> AbstractAsyncContextManager[None]:
+    def lock(self, source: str) -> AbstractAsyncContextManager[SyncLease]:
         """Held for one sync; raises :class:`SyncInProgress` if the source is locked."""
         ...

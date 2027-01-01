@@ -8,6 +8,7 @@ import json
 import logging
 import mimetypes
 import os
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -169,6 +170,10 @@ class FilesConnector:
         retry = self._retry_paths(since)
         retry_dirs = tuple(p for p in retry if p.endswith("/"))
         latest = since_ts
+        # A file dated in the future must not push the cursor past now: later edits to
+        # other files would then look old and be missed (review of #36, item 5). Such a
+        # file is simply read again on each sync until its date has passed.
+        started = time.time()
         self._skipped = []
         for path in self._paths():
             rel = self._rel(path)
@@ -186,7 +191,7 @@ class FilesConnector:
             except OSError as exc:
                 self._skip(rel, "unreadable", f": {exc.strerror or exc}")
                 continue
-            latest = max(latest, mtime)
+            latest = max(latest, min(mtime, started))
             if data is None:  # binary; also guarantees no NUL reaches the store
                 self._skip(rel, "binary")
                 continue

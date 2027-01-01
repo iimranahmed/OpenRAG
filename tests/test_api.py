@@ -109,9 +109,20 @@ def test_access_change_applies_to_unchanged_files(
         cursor = first.post("/v1/sources/ledger/sync").json()["cursor"]
     with app_with(after) as second:  # in-memory stores start empty: re-ingest is required anyway
         from openrag.core.interfaces import SyncState
+        from openrag.worker.pipeline import source_settings
 
-        state = second.app.state.sync_state  # type: ignore[attr-defined]
-        second.portal.call(state.save, SyncState(source="ledger", cursor=cursor))  # type: ignore[union-attr]
+        # Stored with the *new* settings, so the API passes the old cursor on: this
+        # checks the connector's own access check, behind the settings check (#36).
+        src = second.app.state.config.sources[0]  # type: ignore[attr-defined]
+        states = second.app.state.sync_state  # type: ignore[attr-defined]
+
+        async def seed() -> None:
+            async with states.lock("ledger") as lease:
+                await lease.save(
+                    SyncState(source="ledger", cursor=cursor, settings=source_settings(src))
+                )
+
+        second.portal.call(seed)  # type: ignore[union-attr]
         assert second.post("/v1/sources/ledger/sync").json()["documents"] == 1
         assert second.post("/v1/search", json=query, headers=member).json()
         assert bool(second.post("/v1/search", json=query, headers=bob).json()) is bob_sees_it
@@ -573,7 +584,7 @@ def test_rebuilt_index_is_fully_synced(docs_dir: Path, pg_table: str, _: int) ->
 def test_one_sync_per_source_across_instances(
     docs_dir: Path, tmp_path: Path, pg_table: str, monkeypatch: pytest.MonkeyPatch, _: int
 ) -> None:
-    """US3 / FR-005 / SC-003: two instances, same source at once → one 409; others run."""
+    """US3 / FR-005 / SC-003: two instances, same source at once → one 423; others run."""
     import asyncio
     from concurrent.futures import ThreadPoolExecutor
 
@@ -599,8 +610,8 @@ def test_one_sync_per_source_across_instances(
             ]
             first, second, parallel = (j.result() for j in jobs)
         codes = sorted([first.status_code, second.status_code])
-        assert codes == [200, 409], (first.text, second.text)
-        refused = first if first.status_code == 409 else second
+        assert codes == [200, 423], (first.text, second.text)
+        refused = first if first.status_code == 423 else second
         assert "already in progress" in refused.json()["detail"]
         assert parallel.status_code == 200  # a different source isn't blocked
         winner = first if first.status_code == 200 else second
@@ -621,3 +632,125 @@ def test_instances_share_the_stored_position(docs_dir: Path, pg_table: str, _: i
         assert listed["cursor"] == result["cursor"]
         assert listed["last_sync"]["documents"] == result["documents"]
         assert b.post("/v1/sources/docs/sync").json()["documents"] == 0
+
+
+# --- Review of #36: settings changes, lost locks, rebuilt indexes, future-dated files
+
+
+def old_file(path: Path, text: str) -> None:
+    """A file older than any cursor, like one that was there all along."""
+    path.write_text(text)
+    os.utime(path, (1_000_000, 1_000_000))
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_include_change_after_restart_indexes_newly_covered_files(
+    docs_dir: Path, pg_table: str, _: int
+) -> None:
+    """Item 1: adding a pattern must pick up files older than the stored cursor."""
+    old_file(docs_dir / "tool.py", "def zephyr_quill(): pass")
+    md_only = files_source(docs_dir)
+    md_only.options["include"] = ["**/*.md"]
+    with pg_app(pg_table, [md_only]) as first:
+        first.post("/v1/sources/docs/sync")
+    with_py = files_source(docs_dir)
+    with_py.options["include"] = ["**/*.md", "**/*.py"]
+    with pg_app(pg_table, [with_py]) as second:  # restart with the new setting
+        everything = second.post("/v1/sources/docs/sync").json()["documents"]
+        assert everything >= 3  # a full sync: the .md files and tool.py
+        assert second.post("/v1/search", json={"query": "zephyr_quill"}).json()
+        assert second.post("/v1/sources/docs/sync").json()["documents"] == 0  # then incremental
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_path_change_after_restart_indexes_the_new_folder(
+    docs_dir: Path, tmp_path: Path, pg_table: str, _: int
+) -> None:
+    """Item 1: pointing a source at another folder with older files."""
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    old_file(moved / "notes.md", "the quarterly zephyr review")
+    with pg_app(pg_table, [files_source(docs_dir)]) as first:
+        first.post("/v1/sources/docs/sync")
+    with pg_app(pg_table, [files_source(moved)]) as second:
+        assert second.post("/v1/sources/docs/sync").json()["documents"] == 1
+        assert second.post("/v1/search", json={"query": "quarterly zephyr"}).json()
+
+
+@pytest.mark.parametrize("backend", ["memory", pytest.param("pgvector", marks=needs_pg)])
+def test_new_indexing_version_means_one_full_sync(
+    docs_dir: Path, pg_table: str, backend: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item 1: an upgrade that indexes differently (e.g. PDFs in #41) re-reads everything."""
+    sources = [files_source(docs_dir)]
+    with (
+        pg_app(pg_table, sources)
+        if backend == "pgvector"
+        else TestClient(create_app(OpenRAGConfig(sources=sources)))
+    ) as c:
+        everything = c.post("/v1/sources/docs/sync").json()["documents"]
+        assert c.post("/v1/sources/docs/sync").json()["documents"] == 0
+        monkeypatch.setattr("openrag.worker.pipeline.INDEXING_VERSION", 2)
+        assert c.post("/v1/sources/docs/sync").json()["documents"] == everything
+        assert c.post("/v1/sources/docs/sync").json()["documents"] == 0
+
+
+def test_settings_fingerprint_ignores_credentials_and_name() -> None:
+    from openrag.worker.pipeline import source_settings
+
+    a = files_source(Path("/x"))
+    b = files_source(Path("/x"), name="other")
+    b.auth = {"token": "rotated"}
+    assert source_settings(a) == source_settings(b)
+    c = files_source(Path("/y"))
+    assert source_settings(a) != source_settings(c)
+    d = files_source(Path("/x"), groups={"eng"})
+    assert source_settings(a) != source_settings(d)
+
+
+def test_future_dated_file_does_not_hide_later_edits(tmp_path: Path) -> None:
+    """Item 5: the cursor never moves past the time the sync started."""
+    import time
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    future = docs / "future.md"
+    future.write_text("from the future")
+    ahead = time.time() + 86_400
+    os.utime(future, (ahead, ahead))
+    (docs / "plain.md").write_text("plain")
+    with TestClient(create_app(OpenRAGConfig(sources=[files_source(docs)]))) as c:
+        cursor = c.post("/v1/sources/docs/sync").json()["cursor"]
+        assert float(cursor.split("|", 1)[0]) <= time.time()
+        edited = docs / "plain.md"
+        edited.write_text("plain, edited with the word zephyr")
+        os.utime(edited, (time.time() + 5, time.time() + 5))
+        assert c.post("/v1/sources/docs/sync").json()["documents"] >= 1
+        assert c.post("/v1/search", json={"query": "zephyr"}).json()
+
+
+def test_sync_in_progress_and_unavailable_source_have_different_codes(
+    docs_dir: Path, tmp_path: Path
+) -> None:
+    """Minor: 423 for "already syncing", 409 for "fix the source"."""
+    from openrag.core.interfaces import SyncInProgress
+
+    class Busy:
+        async def get(self, source: str) -> None:
+            return None
+
+        async def all(self) -> dict[str, object]:
+            return {}
+
+        def lock(self, source: str) -> object:
+            raise SyncInProgress(source)
+
+    app = create_app(
+        OpenRAGConfig(sources=[files_source(docs_dir), files_source(tmp_path / "gone", "gone")])
+    )
+    with TestClient(app) as c:
+        assert c.post("/v1/sources/gone/sync").status_code == 409
+        app.state.sync_state = Busy()
+        r = c.post("/v1/sources/docs/sync")
+        assert r.status_code == 423
+        assert "already in progress" in r.json()["detail"]
