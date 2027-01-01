@@ -159,7 +159,7 @@ restricted comments are not indexed in US1).
 - [X] T045 [P] Update `README.md` (Jira row in "What works today": Cloud, company-managed projects, permission mirroring; limits: deletions via #6, attachments via #9, team-managed and Data Center not yet; config example per `contracts/config.md`) and `openrag.yaml.example` (uncomment-ready Jira block with `auth.email`, `secret_ref`, `logged_in_group`)
 - [X] T046 [P] Update `docs/feature-breakdown.md` (#7 done, ADR 0013) and add the spec 002 sync-result contract note that `reason` may be `permission_unresolved` in `specs/002-skip-binary-files/contracts/sync-result.md`
 - [X] T047 Run `make lint typecheck test` and `make test-integration` three times in a row; confirm no leftover test tables; walk through `quickstart.md` section 1
-- [ ] T048 Open follow-up issues: team-managed projects, Jira Data Center, webhooks for near-real-time sync
+- [X] T048 Open follow-up issues: team-managed projects (#47), Jira Data Center (#48), webhooks for near-real-time sync (#49); also scheduled full syncs (#50)
 
 ---
 
