@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from dotenv import dotenv_values
@@ -173,6 +174,137 @@ class SourceConfig(BaseModel):
         return self
 
 
+_ALLOWED_ALGORITHMS = frozenset(
+    {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"}
+)
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
+
+
+def _check_provider_url(url: str) -> str:
+    """HTTPS only, except a local test provider on localhost (research R2)."""
+    parsed = urlsplit(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return url
+    if parsed.scheme == "http" and parsed.hostname in _LOCAL_HOSTS:
+        return url
+    raise ValueError("must be an https:// URL (http:// only for localhost or 127.0.0.1)")
+
+
+class OIDCConfig(BaseModel):
+    """How to verify tokens from an OpenID Connect provider (spec 017, data-model.md)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issuer: str
+    audience: str = Field(min_length=1)
+    jwks_url: str | None = None
+    user_claim: str = Field(default="email", min_length=1)
+    verified_claim: str | None = "email_verified"
+    groups_claim: str = Field(default="groups", min_length=1)
+    algorithms: list[str] = Field(default_factory=lambda: ["RS256", "PS256", "ES256"])
+    leeway_seconds: int = Field(default=60, ge=0, le=300)
+    cache_seconds: int = Field(default=3600, ge=60)
+    refresh_min_seconds: int = Field(default=60, ge=10)
+
+    @field_validator("issuer", "jwks_url")
+    @classmethod
+    def _provider_url(cls, url: str | None) -> str | None:
+        return None if url is None else _check_provider_url(url)
+
+    @field_validator("audience")
+    @classmethod
+    def _audience_not_blank(cls, audience: str) -> str:
+        if not audience.strip():
+            raise ValueError("must not be empty")
+        return audience
+
+    @field_validator("algorithms")
+    @classmethod
+    def _asymmetric_only(cls, algorithms: list[str]) -> list[str]:
+        if not algorithms:
+            raise ValueError("list at least one algorithm")
+        refused = [a for a in algorithms if a not in _ALLOWED_ALGORITHMS]
+        if refused:
+            raise ValueError(
+                f"not allowed: {', '.join(refused)} (use RS*, PS* or ES*; "
+                "'none' and HS* are never accepted)"
+            )
+        return algorithms
+
+    @model_validator(mode="after")
+    def _verified_claim_rule(self) -> OIDCConfig:
+        if self.verified_claim is None and self.user_claim == "email":
+            raise ValueError(
+                "verified_claim: null is only allowed with a user_claim other than email "
+                "(an unverified email claim lets callers impersonate others)"
+            )
+        return self
+
+
+class ClientCredential(BaseModel):
+    """An application that calls the API with its own secret (spec 017, data-model.md)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    secret_ref: str = Field(min_length=1)
+    groups: set[str] = Field(default_factory=set)
+    admin: StrictBool = False
+
+
+class AuthConfig(BaseModel):
+    """Who may call the API and how callers prove it (spec 017, data-model.md)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["dev", "secured"]
+    oidc: OIDCConfig | None = None
+    clients: list[ClientCredential] = Field(default_factory=list)
+    admin_group: str | None = Field(default=None, min_length=1)
+    group_map: dict[str, list[str]] = Field(default_factory=dict)
+
+    @field_validator("group_map", mode="before")
+    @classmethod
+    def _group_map_lists(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {k: [v] if isinstance(v, str) else v for k, v in value.items()}
+        return value
+
+    @field_validator("group_map", mode="after")
+    @classmethod
+    def _group_map_names(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        for key, targets in value.items():
+            if not key.strip() or not targets or any(not t.strip() for t in targets):
+                raise ValueError("group names and their targets must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def _mode_rules(self) -> AuthConfig:
+        if self.mode == "dev":
+            present = [
+                f"auth.{name}"
+                for name, value in (
+                    ("oidc", self.oidc),
+                    ("clients", self.clients),
+                    ("admin_group", self.admin_group),
+                    ("group_map", self.group_map),
+                )
+                if value
+            ]
+            if present:
+                raise ValueError(
+                    f"auth.mode: dev does not use {', '.join(present)}; "
+                    "set auth.mode: secured or remove them"
+                )
+        elif self.oidc is None and not self.clients:
+            raise ValueError("auth.mode: secured needs auth.oidc, auth.clients, or both")
+        names = Counter(c.name for c in self.clients)
+        duplicates = sorted(n for n, count in names.items() if count > 1)
+        if duplicates:
+            raise ValueError(f"Duplicate client names in auth.clients: {', '.join(duplicates)}")
+        return self
+
+
 class OpenRAGConfig(BaseModel):
     llm: LLMConfig = LLMConfig()
     generation: GenerationConfig = GenerationConfig()
@@ -183,6 +315,8 @@ class OpenRAGConfig(BaseModel):
     graph_store: StoreConfig = StoreConfig(type="neo4j", enabled=False)
     retrieval: RetrievalConfig = RetrievalConfig()
     sources: list[SourceConfig] = Field(default_factory=list)
+    # Required to build the API (spec 017 R7); optional here so the CLI keeps working.
+    auth: AuthConfig | None = None
 
     @model_validator(mode="after")
     def _unique_source_names(self) -> OpenRAGConfig:

@@ -1,4 +1,10 @@
 # Copy to openrag.yaml and adjust. ${VAR} values are read from the environment.
+
+# Who may call the API (spec 017). dev: identity from X-OpenRAG-* headers, NOT verified;
+# for local use only. For a shared server use mode: secured; see README › Authentication.
+auth:
+  mode: dev
+
 llm:
   # Writes answers for /v1/query. Without credentials /v1/query returns 503; search works.
   provider: anthropic            # anthropic | openai (any OpenAI-compatible API)

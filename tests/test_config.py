@@ -85,7 +85,9 @@ def test_env_expansion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_example_config_parses() -> None:
-    assert load_config(Path(__file__).parent.parent / "openrag.yaml.example").sources
+    cfg = load_config(Path(__file__).parent.parent / "openrag.yaml.example")
+    assert cfg.sources
+    assert cfg.auth is not None and cfg.auth.mode == "dev"  # spec 017: starts as before
 
 
 def test_dotenv_is_loaded_from_working_directory(

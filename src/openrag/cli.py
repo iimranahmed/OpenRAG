@@ -10,6 +10,7 @@ import typer
 from pydantic import ValidationError
 
 from openrag import __version__
+from openrag.auth import AuthNotConfigured, require_auth
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
@@ -41,8 +42,8 @@ def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> No
     import uvicorn
 
     try:  # check the configuration first, so a mistake is one line, not a traceback
-        load_config()
-    except (ConfigFileError, ValidationError) as exc:
+        require_auth(load_config())
+    except (ConfigFileError, ValidationError, AuthNotConfigured) as exc:
         _fail(str(exc))
     uvicorn.run("openrag.api.app:create_app", factory=True, host=host, port=port, reload=reload)
 

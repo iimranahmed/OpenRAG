@@ -1,15 +1,16 @@
 from pathlib import Path
 
 import pytest
+from config_helpers import dev_config
 from fastapi.testclient import TestClient
 
 from openrag.api.app import create_app
-from openrag.core.config import AccessConfig, OpenRAGConfig, SourceConfig
+from openrag.core.config import AccessConfig, SourceConfig
 from openrag.core.models import SourceType
 
 
 def client(docs_dir: Path) -> TestClient:
-    cfg = OpenRAGConfig(
+    cfg = dev_config(
         sources=[
             SourceConfig(
                 type=SourceType.FILES,
@@ -44,7 +45,7 @@ def test_unknown_and_unimplemented(docs_dir: Path) -> None:
 
 def test_restricted_source_through_the_api(two_sources: tuple[Path, Path]) -> None:
     restricted, _ = two_sources
-    cfg = OpenRAGConfig(
+    cfg = dev_config(
         sources=[
             SourceConfig(
                 type=SourceType.FILES,
@@ -100,7 +101,7 @@ def test_access_change_applies_to_unchanged_files(
             options={"path": str(restricted)},
             access=AccessConfig(**access),  # type: ignore[arg-type]
         )
-        return TestClient(create_app(OpenRAGConfig(sources=[src])))
+        return TestClient(create_app(dev_config(sources=[src])))
 
     query = {"query": "ledger reconciliation"}
     member = {"X-OpenRAG-User": "carol", "X-OpenRAG-Groups": "payments"}
@@ -141,7 +142,7 @@ def test_sync_of_missing_source_folders_is_409(tmp_path: Path) -> None:
         )
         for t, n in ((SourceType.FILES, "docs"), (SourceType.GIT, "repo"))
     ]
-    with TestClient(create_app(OpenRAGConfig(sources=srcs))) as c:
+    with TestClient(create_app(dev_config(sources=srcs))) as c:
         for name in ("docs", "repo"):
             r = c.post(f"/v1/sources/{name}/sync")
             assert r.status_code == 409
@@ -162,7 +163,7 @@ def test_failed_resync_keeps_the_cursor(tmp_path: Path) -> None:
         options={"path": str(folder)},
         access=AccessConfig(public=True),
     )
-    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+    with TestClient(create_app(dev_config(sources=[src]))) as c:
         first = c.post("/v1/sources/docs/sync").json()["cursor"]
         shutil.rmtree(folder)
         assert c.post("/v1/sources/docs/sync").status_code == 409
@@ -179,7 +180,7 @@ def test_sync_response_lists_skipped_files(tmp_path: Path) -> None:
         options={"path": str(tmp_path), "include": ["**/*"]},
         access=AccessConfig(public=True),
     )
-    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+    with TestClient(create_app(dev_config(sources=[src]))) as c:
         body = c.post("/v1/sources/all/sync").json()
     assert body["documents"] == 1
     assert body["skipped_count"] == 1
@@ -193,7 +194,7 @@ def query_app(docs_dir: Path, llm: object) -> TestClient:
         options={"path": str(docs_dir)},
         access=AccessConfig(public=True),
     )
-    return TestClient(create_app(OpenRAGConfig(sources=[src]), llm=llm))  # type: ignore[arg-type]
+    return TestClient(create_app(dev_config(sources=[src]), llm=llm))  # type: ignore[arg-type]
 
 
 def test_query_returns_a_cited_answer(docs_dir: Path) -> None:
@@ -270,7 +271,7 @@ def test_app_without_credentials_still_serves_search_and_sync(
         options={"path": str(docs_dir)},
         access=AccessConfig(public=True),
     )
-    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:  # default: Anthropic
+    with TestClient(create_app(dev_config(sources=[src]))) as c:  # default: Anthropic
         assert c.get("/v1/health").status_code == 200
         assert c.post("/v1/sources/docs/sync").status_code == 200
         assert c.post("/v1/search", json={"query": "retry policy"}).json()
@@ -317,7 +318,7 @@ def test_query_without_the_anthropic_sdk_is_503(
         options={"path": str(docs_dir)},
         access=AccessConfig(public=True),
     )
-    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+    with TestClient(create_app(dev_config(sources=[src]))) as c:
         c.post("/v1/sources/docs/sync")
         r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
     assert r.status_code == 503 and "openrag[anthropic]" in r.json()["detail"]
@@ -341,7 +342,7 @@ def test_get_document_returns_chunks_in_order(tmp_path: Path) -> None:
     (folder / "guide" / "setup.md").write_text(
         "# Setup\n\nfirst paragraph text\n\n## Next\n\nsecond paragraph text\n"
     )
-    with TestClient(create_app(OpenRAGConfig(sources=[_doc_source(folder, public=True)]))) as c:
+    with TestClient(create_app(dev_config(sources=[_doc_source(folder, public=True)]))) as c:
         assert c.post("/v1/sources/docs/sync").status_code == 200
         r = c.get("/v1/documents/docs:guide/setup.md")
         assert r.status_code == 200
@@ -354,7 +355,7 @@ def test_get_document_returns_chunks_in_order(tmp_path: Path) -> None:
 
 
 def test_get_document_unknown_id_is_404(tmp_path: Path) -> None:
-    with TestClient(create_app(OpenRAGConfig())) as c:
+    with TestClient(create_app(dev_config())) as c:
         assert c.get("/v1/documents/docs:nope.md").status_code == 404
 
 
@@ -363,7 +364,7 @@ def test_get_document_hidden_is_404_like_unknown(tmp_path: Path) -> None:
     folder.mkdir()
     (folder / "ledger.md").write_text("# Ledger\n\nsecret ledger text")
     src = _doc_source(folder, groups=["payments"])
-    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+    with TestClient(create_app(dev_config(sources=[src]))) as c:
         assert c.post("/v1/sources/docs/sync").status_code == 200
         outsider = c.get("/v1/documents/docs:ledger.md", headers={"X-OpenRAG-User": "bob"})
         unknown = c.get("/v1/documents/docs:other.md", headers={"X-OpenRAG-User": "bob"})
@@ -383,7 +384,7 @@ def test_get_document_accepts_url_encoded_id(tmp_path: Path) -> None:
     folder = tmp_path / "docs"
     folder.mkdir()
     (folder / "notes.md").write_text("# Notes\n\nhello notes")
-    with TestClient(create_app(OpenRAGConfig(sources=[_doc_source(folder, public=True)]))) as c:
+    with TestClient(create_app(dev_config(sources=[_doc_source(folder, public=True)]))) as c:
         c.post("/v1/sources/docs/sync")
         assert c.get("/v1/documents/docs%3Anotes.md").status_code == 200
         assert c.get("/v1/documents/docs:notes.md").status_code == 200
@@ -426,7 +427,7 @@ def pg_app(
     table: str, sources: list[SourceConfig], keyword: str = "postgres", **kw: object
 ) -> TestClient:
     assert PG_URL
-    cfg = OpenRAGConfig(
+    cfg = dev_config(
         sources=sources,
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type=keyword),
@@ -473,7 +474,7 @@ def test_failed_sync_keeps_the_stored_state(
     c = (
         pg_app(pg_table, sources, raise_server_exceptions=False)
         if backend == "pgvector"
-        else TestClient(create_app(OpenRAGConfig(sources=sources)), raise_server_exceptions=False)
+        else TestClient(create_app(dev_config(sources=sources)), raise_server_exceptions=False)
     )
     with c:
         c.post("/v1/sources/docs/sync")
@@ -536,7 +537,7 @@ def test_sources_show_the_last_sync(docs_dir: Path, pg_table: str, backend: str)
     def app(sources: list[SourceConfig]) -> TestClient:
         if backend == "pgvector":
             return pg_app(pg_table, sources)
-        return TestClient(create_app(OpenRAGConfig(sources=sources)))
+        return TestClient(create_app(dev_config(sources=sources)))
 
     sources = [files_source(docs_dir), files_source(docs_dir, name="later")]
     with app(sources) as c:
@@ -686,7 +687,7 @@ def test_new_indexing_version_means_one_full_sync(
     with (
         pg_app(pg_table, sources)
         if backend == "pgvector"
-        else TestClient(create_app(OpenRAGConfig(sources=sources)))
+        else TestClient(create_app(dev_config(sources=sources)))
     ) as c:
         everything = c.post("/v1/sources/docs/sync").json()["documents"]
         assert c.post("/v1/sources/docs/sync").json()["documents"] == 0
@@ -719,7 +720,7 @@ def test_future_dated_file_does_not_hide_later_edits(tmp_path: Path) -> None:
     ahead = time.time() + 86_400
     os.utime(future, (ahead, ahead))
     (docs / "plain.md").write_text("plain")
-    with TestClient(create_app(OpenRAGConfig(sources=[files_source(docs)]))) as c:
+    with TestClient(create_app(dev_config(sources=[files_source(docs)]))) as c:
         cursor = c.post("/v1/sources/docs/sync").json()["cursor"]
         assert float(cursor.split("|", 1)[0]) <= time.time()
         edited = docs / "plain.md"
@@ -746,7 +747,7 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
             raise SyncInProgress(source)
 
     app = create_app(
-        OpenRAGConfig(sources=[files_source(docs_dir), files_source(tmp_path / "gone", "gone")])
+        dev_config(sources=[files_source(docs_dir), files_source(tmp_path / "gone", "gone")])
     )
     with TestClient(app) as c:
         assert c.post("/v1/sources/gone/sync").status_code == 409
@@ -754,3 +755,27 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+NO_AUTH = "Set auth.mode: dev for local use"
+
+
+def test_app_without_auth_refuses_to_start() -> None:
+    """Spec 017 R7: no silent default; the message names both options."""
+    from openrag.auth import AuthNotConfigured
+    from openrag.core.config import OpenRAGConfig
+
+    with pytest.raises(AuthNotConfigured) as exc:
+        create_app(OpenRAGConfig())
+    assert NO_AUTH in str(exc.value) and "auth.mode: secured" in str(exc.value)
+
+
+def test_app_without_a_config_file_refuses_to_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openrag.auth import AuthNotConfigured
+
+    monkeypatch.delenv("OPENRAG_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)  # no openrag.yaml, no .env
+    with pytest.raises(AuthNotConfigured, match=NO_AUTH):
+        create_app()

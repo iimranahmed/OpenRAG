@@ -49,3 +49,33 @@ def test_serve_with_a_bad_config_prints_one_line_not_a_traceback(
     assert result.exit_code == 1
     assert "Error: Configuration file not found" in result.output
     assert "Traceback" not in result.output
+
+
+def test_cli_works_with_a_config_without_auth(
+    tmp_path: Path, docs_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 017: the CLI is out of scope for API authentication and keeps working."""
+    cfg = tmp_path / "openrag.yaml"
+    cfg.write_text(
+        f"sources:\n  - {{type: files, name: docs, options: {{path: {docs_dir}}}, "
+        "access: {public: true}}\n"
+    )
+    monkeypatch.setenv("OPENRAG_CONFIG", str(cfg))
+    result = CliRunner().invoke(app, ["sources"])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "docs\tfiles"
+    result = CliRunner().invoke(app, ["search", "exponential backoff", "--path", str(docs_dir)])
+    assert result.exit_code == 0, result.output
+    assert "exponential backoff" in result.output
+
+
+def test_serve_without_auth_prints_one_line_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "openrag.yaml"
+    cfg.write_text("sources: []\n")
+    monkeypatch.setenv("OPENRAG_CONFIG", str(cfg))
+    result = CliRunner().invoke(app, ["serve"])
+    assert result.exit_code == 1
+    assert "Error: Set auth.mode: dev" in result.output
+    assert "Traceback" not in result.output
