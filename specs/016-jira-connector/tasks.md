@@ -119,14 +119,14 @@ restricted comments are not indexed in US1).
 
 ### Tests (write first)
 
-- [ ] T034 [P] [US3] Cursor tests in `tests/test_jira_connector.py` per `data-model.md` Cursor and PermissionFingerprint: format `<ISO UTC>|perm=<sha256>|exp=<base64url group ids>` with `data-model.md` ExpandedGroupSet (E) union after incremental syncs and reset after full syncs; JQL uses `updated >= cursor − 5 min` formatted in the account's time zone; unparseable cursor → full sync; empty source cursor; `cursor()` is `None` until `fetch()` completes
-- [ ] T035 [P] [US3] Incremental tests in `tests/test_jira_connector.py`: second sync fetches only changed issues (request log); new comment bumps the issue; `full=true` (since=None) fetches all; fingerprint changes (grant removed, user removed from role, level member changed, membership changed for a group expanded only for a restricted comment in an earlier sync (E carried in the cursor), `logged_in_group` changed, project list changed) → full re-index and search reflects new access (SC-003)
-- [ ] T036 [P] [US3] Failure test in `tests/test_api.py` or `tests/test_jira_connector.py`: a sync failing mid-way (retries exhausted) returns 409 per `contracts/sync.md`, stored cursor unchanged, next sync re-fetches the range; re-indexing an issue twice leaves one copy
+- [X] T034 [P] [US3] Cursor tests in `tests/test_jira_connector.py` per `data-model.md` Cursor and PermissionFingerprint: format `<ISO UTC>|perm=<sha256>|exp=<base64url group ids>` with `data-model.md` ExpandedGroupSet (E) union after incremental syncs and reset after full syncs; JQL uses `updated >= cursor − 5 min` formatted in the account's time zone; unparseable cursor → full sync; empty source cursor; `cursor()` is `None` until `fetch()` completes
+- [X] T035 [P] [US3] Incremental tests in `tests/test_jira_connector.py`: second sync fetches only changed issues (request log); new comment bumps the issue; `full=true` (since=None) fetches all; fingerprint changes (grant removed, user removed from role, level member changed, membership changed for a group expanded only for a restricted comment in an earlier sync (E carried in the cursor), `logged_in_group` changed, project list changed) → full re-index and search reflects new access (SC-003)
+- [X] T036 [P] [US3] Failure test in `tests/test_api.py` or `tests/test_jira_connector.py`: a sync failing mid-way (retries exhausted) returns 409 per `contracts/sync.md`, stored cursor unchanged, next sync re-fetches the range; re-indexing an issue twice leaves one copy
 
 ### Implementation
 
-- [ ] T037 [US3] Implement the permission fingerprint over the cursor's E at sync start and over the new E at sync end in `src/openrag/connectors/jira/permissions.py` per `data-model.md` PermissionFingerprint and ExpandedGroupSet (E); record every group `intersect()` expands
-- [ ] T038 [US3] Implement cursor parsing/formatting, the JQL `updated` clause in the account time zone with the 5-minute overlap, and fingerprint-triggered full syncs in `src/openrag/connectors/jira/__init__.py` per `data-model.md` Cursor
+- [X] T037 [US3] Implement the permission fingerprint over the cursor's E at sync start and over the new E at sync end in `src/openrag/connectors/jira/permissions.py` per `data-model.md` PermissionFingerprint and ExpandedGroupSet (E); record every group `intersect()` expands
+- [X] T038 [US3] Implement cursor parsing/formatting, the JQL `updated` clause in the account time zone with the 5-minute overlap, and fingerprint-triggered full syncs in `src/openrag/connectors/jira/__init__.py` per `data-model.md` Cursor
 
 **Checkpoint**: syncs are incremental and permission changes reach the index.
 

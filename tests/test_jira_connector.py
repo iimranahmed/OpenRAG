@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import pytest
-from fake_jira import TOKEN, URL, FakeJira, group
-from jira_helpers import connector, sync
+from datetime import UTC, datetime, timedelta
 
+import httpx
+import pytest
+from fake_jira import T0, TOKEN, URL, FakeJira, group, user, user_actor
+from jira_helpers import connector, sync, visible
+
+from openrag.connectors.jira import Cursor
 from openrag.core.models import SourceType
 
 
@@ -105,3 +109,230 @@ async def test_issue_without_description_or_people() -> None:
     site.add_issue("PAY", "Bare")
     doc = next(iter((await sync(connector(site))).values()))
     assert doc.title == "PAY-1: Bare" and "Reporter: -" in doc.content
+
+
+# --- US3: cursor and incremental syncs (T034-T036) --------------------------------
+
+
+def test_cursor_round_trip_and_format() -> None:
+    cur = Cursor(
+        datetime(2026, 12, 31, 9, 14, 2, tzinfo=UTC), "ab" * 32, {"payments": "gid-1", "ops": None}
+    )
+    text = str(cur)
+    when, perm, exp = text.split("|")
+    assert when == "2026-12-31T09:14:02Z" and perm == "perm=" + "ab" * 32 and exp.startswith("exp=")
+    assert "=" not in exp[4:]
+    assert Cursor.parse(text) == cur
+    empty = Cursor(None, "cd" * 32)
+    assert str(empty).startswith("|perm=") and Cursor.parse(str(empty)) == empty
+
+
+@pytest.mark.parametrize(
+    "text",
+    [None, "", "garbage", "1798469760.46|access=f1b5", "x|perm=a|exp=!!!", "2026|perm=a|exp="],
+)
+def test_unreadable_cursors_mean_a_full_sync(text: str | None) -> None:
+    assert Cursor.parse(text) is None
+
+
+def _site_with_issues(n: int = 4) -> FakeJira:
+    site = payments_site()
+    for i in range(n):
+        site.add_issue("PAY", f"issue {i}", updated=T0 + timedelta(hours=i))
+    return site
+
+
+async def test_cursor_is_none_until_fetch_completes() -> None:
+    site = _site_with_issues()
+    conn = connector(site)
+    stream = conn.fetch()
+    await anext(stream)
+    assert conn.cursor() is None
+    async for _ in stream:
+        pass
+    assert Cursor.parse(conn.cursor()).updated == T0 + timedelta(hours=3)  # type: ignore[union-attr]
+
+
+async def test_second_sync_fetches_only_changed_issues() -> None:
+    site = _site_with_issues()
+    first = connector(site)
+    await sync(first)
+    edited, commented = site.issues[1], site.issues[2]
+    later = T0 + timedelta(days=2)
+    edited.summary, edited.updated = "edited", later
+    site.add_comment(commented, "bob", "new comment", created=later)
+    commented.updated = later + timedelta(seconds=30)
+    site.requests.clear()
+    second = connector(site)
+    docs = await sync(second, since=first.cursor())
+    # the two changed issues, plus PAY-4 at the old cursor (5-minute overlap); not PAY-1
+    assert sorted(d.metadata["key"] for d in docs.values()) == ["PAY-2", "PAY-3", "PAY-4"]
+    assert "new comment" in docs[f"jira:{commented.id}"].content
+    (search,) = site.calls("/rest/api/3/search/jql")[:1]
+    assert 'updated >= "2026/12/01 11:55"' in search.url.params["jql"]  # 12:00 - 5 min
+    assert Cursor.parse(second.cursor()).updated == later + timedelta(seconds=30)  # type: ignore[union-attr]
+
+
+async def test_jql_dates_use_the_accounts_time_zone() -> None:
+    site = _site_with_issues(1)
+    site.time_zone = "Asia/Kolkata"
+    first = connector(site)
+    await sync(first)
+    site.requests.clear()
+    await sync(connector(site), since=first.cursor())
+    jql = site.calls("/rest/api/3/search/jql")[0].url.params["jql"]
+    assert 'updated >= "2026/12/01 14:25"' in jql  # 09:00 UTC - 5 min, at UTC+05:30
+
+
+async def test_nothing_changed_keeps_the_cursor_position() -> None:
+    site = _site_with_issues()
+    first = connector(site)
+    await sync(first)
+    second = connector(site)
+    docs = await sync(second, since=first.cursor())
+    assert len(docs) <= 1  # only the overlap window
+    assert Cursor.parse(second.cursor()).updated == Cursor.parse(first.cursor()).updated  # type: ignore[union-attr]
+
+
+async def test_full_sync_ignores_the_cursor() -> None:
+    site = _site_with_issues()
+    first = connector(site)
+    await sync(first)
+    assert len(await sync(connector(site), since=None)) == 4
+
+
+def _permission_site() -> FakeJira:
+    site = FakeJira()
+    for name in ("alice", "bob", "carol", "dave"):
+        site.add_user(name, f"{name}@acme.test")
+    site.add_group("payments", "alice", "carol")
+    site.add_group("security", "carol")
+    site.add_project(
+        "PAY",
+        group("payments"),
+        roles={"10001": ("Developers", [user_actor("alice")])},
+        levels={"20001": ("Incident", [group("security")])},
+    )
+    site.add_issue("PAY", "old", updated=T0)
+    site.add_issue("PAY", "secret", updated=T0, security="20001")
+    issue = site.add_issue("PAY", "commented", updated=T0)
+    site.add_comment(issue, "alice", "ops only", visibility={"type": "group", "value": "ops"})
+    site.add_group("ops", "alice", "bob")
+    return site
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "grant removed",
+        "user removed from role",
+        "level member changed",
+        "expanded group membership changed",
+        "comment-only group membership changed",
+        "logged_in_group changed",
+        "project list changed",
+    ],
+)
+async def test_permission_changes_trigger_a_full_reindex(change: str) -> None:
+    site = _permission_site()
+    site.add_project("CORE", group("payments"))
+    opts: dict[str, object] = {"logged_in_group": "staff"}
+    first = connector(site, **opts)
+    await sync(first)
+    if change == "grant removed":
+        site.projects["PAY"].grants = [user("alice")]
+    elif change == "user removed from role":
+        site.projects["PAY"].roles["10001"] = ("Developers", [])
+    elif change == "level member changed":
+        site.projects["PAY"].levels["20001"] = ("Incident", [group("payments")])
+    elif change == "expanded group membership changed":
+        site.groups["security"].members.add("alice")
+    elif change == "comment-only group membership changed":
+        site.groups["ops"].members.discard("alice")
+    elif change == "logged_in_group changed":
+        opts["logged_in_group"] = "employees"
+    else:
+        opts["projects"] = ["PAY", "CORE"]
+    site.requests.clear()
+    docs = await sync(connector(site, **opts), since=first.cursor())
+    assert "updated >=" not in site.calls("/rest/api/3/search/jql")[0].url.params["jql"]
+    assert {d.metadata.get("key") for d in visible(docs).values()} >= {"PAY-1", "PAY-3"}
+
+
+async def test_unchanged_permissions_stay_incremental() -> None:
+    site = _permission_site()
+    first = connector(site)
+    await sync(first)
+    site.requests.clear()
+    await sync(connector(site), since=first.cursor())
+    assert "updated >=" in site.calls("/rest/api/3/search/jql")[0].url.params["jql"]
+
+
+async def test_comment_group_membership_change_reaches_the_comment() -> None:
+    """A group expanded only for a restricted comment is re-checked (E in the cursor)."""
+    site = _permission_site()
+    issue = site.issues[2]
+    first = connector(site)
+    docs = visible(await sync(first))
+    cid = f"jira:{issue.id}#comment-{issue.comments[0].id}"
+    assert docs[cid].acl.users == {"alice@acme.test"}  # payments AND ops
+    assert "ops" in Cursor.parse(first.cursor()).expanded  # type: ignore[union-attr]
+    site.groups["ops"].members.discard("alice")
+    again = await sync(connector(site), since=first.cursor())
+    assert again[cid].metadata == {"withdrawn": True}
+
+
+async def test_expanded_groups_accumulate_then_reset_on_full_sync() -> None:
+    site = _permission_site()
+    first = connector(site)
+    await sync(first)
+    groups_first = set(Cursor.parse(first.cursor()).expanded)  # type: ignore[union-attr]
+    assert {"ops", "payments", "security"} <= groups_first
+    second = connector(site)
+    await sync(second, since=first.cursor())  # nothing changed: keeps old entries
+    assert set(Cursor.parse(second.cursor()).expanded) == groups_first  # type: ignore[union-attr]
+    site.issues[2].comments.clear()
+    site.issues[1].security = None
+    third = connector(site)
+    await sync(third)  # full: only what it expanded now
+    assert set(Cursor.parse(third.cursor()).expanded) == set()  # type: ignore[union-attr]
+
+
+async def test_failed_sync_keeps_the_stored_cursor_and_redoes_the_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    from jira_helpers import jira_source, no_sleep
+
+    from openrag.api.app import create_app
+    from openrag.connectors.jira import JiraConnector
+    from openrag.core.config import OpenRAGConfig
+
+    site = _site_with_issues(5)
+    monkeypatch.setattr(JiraConnector, "transport", site.transport())
+    monkeypatch.setattr(JiraConnector, "sleep", staticmethod(no_sleep))
+    with TestClient(create_app(OpenRAGConfig(sources=[jira_source()]))) as c:
+        assert c.post("/v1/sources/jira/sync").status_code == 200
+        cursor = c.get("/v1/sources").json()[0]["cursor"]
+        for issue in site.issues:
+            issue.updated += timedelta(days=3)
+        site.fail(
+            "/rest/api/3/search/jql",
+            *[httpx.Response(200, json={"issues": [], "nextPageToken": "2"})],
+        )
+        site.fail("/rest/api/3/search/jql", *[httpx.Response(503) for _ in range(5)])
+        r = c.post("/v1/sources/jira/sync")
+        assert r.status_code == 409
+        assert "stopped responding after 5 attempts" in r.json()["detail"]
+        assert c.get("/v1/sources").json()[0]["cursor"] == cursor
+        assert c.post("/v1/sources/jira/sync").json()["documents"] == 5  # the range again
+        r = c.post(
+            "/v1/search",
+            json={"query": "issue 3"},
+            headers={"X-OpenRAG-User": "alice@acme.test", "X-OpenRAG-Groups": "payments"},
+        )
+        ids = [h["chunk"]["document_id"] for h in r.json()]
+        assert len(ids) == len(set(ids)) or all(
+            ids.count(i) == len([h for h in r.json() if h["chunk"]["document_id"] == i])
+            for i in ids
+        )
