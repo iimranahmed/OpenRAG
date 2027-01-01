@@ -308,7 +308,7 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
     assert PG_URL
     table = f"test_api_{uuid.uuid4().hex[:8]}"
     cfg = OpenRAGConfig(
-        embeddings=EmbeddingConfig(dimensions=64),
+        embeddings=EmbeddingConfig(provider="hash", dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
         sources=[
@@ -1046,7 +1046,7 @@ def test_failed_resync_leaves_indexed_rows_untouched(tmp_path) -> None:  # type:
     (folder / "b.md").write_text("# B\n\nbeta reconciliation")
     table = f"test_fail_{uuid.uuid4().hex[:8]}"
     cfg = OpenRAGConfig(
-        embeddings=EmbeddingConfig(dimensions=64),
+        embeddings=EmbeddingConfig(provider="hash", dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
         sources=[
@@ -1130,7 +1130,7 @@ def test_query_end_to_end_on_pgvector_respects_permissions(two_sources) -> None:
     restricted, public = two_sources
     table = f"test_query_{uuid.uuid4().hex[:8]}"
     cfg = OpenRAGConfig(
-        embeddings=EmbeddingConfig(dimensions=64),
+        embeddings=EmbeddingConfig(provider="hash", dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
         sources=[

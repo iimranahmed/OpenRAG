@@ -62,7 +62,7 @@ def test_build_embedder_passes_the_provider() -> None:
     from openrag.core.config import EmbeddingConfig
     from openrag.indexing.factory import build_embedder
 
-    assert build_embedder(EmbeddingConfig()).identity == "hash"
+    assert build_embedder(EmbeddingConfig(provider="hash")).identity == "hash"
     emb = build_embedder(
         EmbeddingConfig(provider="openai", model="text-embedding-3-small", dimensions=1536)
     )

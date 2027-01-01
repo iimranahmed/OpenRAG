@@ -18,7 +18,7 @@ description: "Tasks for 014 local-first models"
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm the baseline on `main` passes in this branch: `make test lint typecheck` and `make test-integration`; note the counts in the PR description
+- [X] T001 Confirm the baseline on `main` passes in this branch: `make test lint typecheck` and `make test-integration`; note the counts in the PR description
 
 ---
 
@@ -26,8 +26,8 @@ description: "Tasks for 014 local-first models"
 
 **Purpose**: make the test suite independent of model defaults before any default changes (FR-021, research R8).
 
-- [ ] T002 Add to tests/conftest.py a `local_config(**overrides)` helper (or fixture) that builds an `OpenRAGConfig` with `embeddings: {provider: hash}` explicitly, and an autouse fixture that fails any test making a real HTTP request to `localhost:11434` / `host.docker.internal:11434` (patch `httpx.AsyncClient.send` to reject those hosts unless a test supplies its own transport)
-- [ ] T003 [P] Make tests that rely on default embeddings explicit (`provider: hash`) in tests/test_api.py, tests/test_vector_and_hybrid.py, tests/test_config.py and tests/test_pgvector.py (every `OpenRAGConfig(` / `EmbeddingConfig(` without a provider); run the suite: still green on `main`'s defaults
+- [X] T002 Add to tests/conftest.py a `local_config(**overrides)` helper (or fixture) that builds an `OpenRAGConfig` with `embeddings: {provider: hash}` explicitly, and an autouse fixture that fails any test making a real HTTP request to `localhost:11434` / `host.docker.internal:11434` (patch `httpx.AsyncClient.send` to reject those hosts unless a test supplies its own transport)
+- [X] T003 [P] Make tests that rely on default embeddings explicit (`provider: hash`) in tests/test_api.py, tests/test_vector_and_hybrid.py, tests/test_config.py and tests/test_pgvector.py (every `OpenRAGConfig(` / `EmbeddingConfig(` without a provider); run the suite: still green on `main`'s defaults
 
 **Checkpoint**: suite passes and no longer depends on the embedder/LLM defaults.
 

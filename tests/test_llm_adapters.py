@@ -49,7 +49,9 @@ def message(text: str = "Answer [1].", stop: str = "end_turn") -> Any:
 
 async def test_anthropic_request_shape_and_text_extraction() -> None:
     msgs = FakeMessages(message("Gateway timeouts back off [1]."))
-    llm = AnthropicLLM(LLMConfig(effort="low", max_tokens=1234), client=fake_client(msgs))
+    llm = AnthropicLLM(
+        LLMConfig(provider="anthropic", effort="low", max_tokens=1234), client=fake_client(msgs)
+    )
     assert await llm.complete("SYS", "PROMPT") == "Gateway timeouts back off [1]."
     k = msgs.kwargs
     assert (k["model"], k["max_tokens"], k["system"]) == ("claude-sonnet-5-5", 1234, "SYS")
@@ -61,14 +63,18 @@ async def test_anthropic_request_shape_and_text_extraction() -> None:
 
 async def test_anthropic_fallbacks_can_be_turned_off() -> None:
     msgs = FakeMessages(message())
-    await AnthropicLLM(LLMConfig(fallbacks=False), client=fake_client(msgs)).complete("s", "p")
+    await AnthropicLLM(
+        LLMConfig(provider="anthropic", fallbacks=False), client=fake_client(msgs)
+    ).complete("s", "p")
     assert "fallbacks" not in msgs.kwargs and "betas" not in msgs.kwargs
 
 
 async def test_anthropic_refusal() -> None:
     msgs = FakeMessages(message("", stop="refusal"))
     with pytest.raises(LLMRefused):
-        await AnthropicLLM(LLMConfig(), client=fake_client(msgs)).complete("s", "p")
+        await AnthropicLLM(LLMConfig(provider="anthropic"), client=fake_client(msgs)).complete(
+            "s", "p"
+        )
 
 
 @pytest.mark.parametrize(
@@ -98,7 +104,9 @@ async def test_anthropic_refusal() -> None:
 async def test_anthropic_error_mapping(
     error: Exception, expected: type, status: int | None
 ) -> None:
-    llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(error=error)))
+    llm = AnthropicLLM(
+        LLMConfig(provider="anthropic"), client=fake_client(FakeMessages(error=error))
+    )
     with pytest.raises(expected) as exc:
         await llm.complete("s", "p")
     if status is not None:
@@ -113,7 +121,7 @@ async def test_anthropic_without_credentials_is_not_configured(no_llm_credential
 
 
 def test_anthropic_adapter_is_lazy(no_llm_credentials: None) -> None:
-    llm = AnthropicLLM(LLMConfig())
+    llm = AnthropicLLM(LLMConfig(provider="anthropic"))
     assert llm._client is None  # constructing it contacts nothing
 
 
@@ -202,7 +210,7 @@ async def test_openai_compatible_timeout_and_connection(monkeypatch: pytest.Monk
 
 
 def test_factory_picks_the_configured_provider(no_llm_credentials: None) -> None:
-    assert isinstance(build_llm(LLMConfig()), AnthropicLLM)
+    assert isinstance(build_llm(LLMConfig(provider="anthropic")), AnthropicLLM)
     assert isinstance(build_llm(LLMConfig(provider="openai", model="m")), OpenAICompatibleLLM)
 
 
@@ -213,7 +221,7 @@ async def test_anthropic_cut_off_or_empty_reply_is_incomplete() -> None:
     from openrag.generation.errors import LLMIncomplete
 
     for msg in (message("Half a sent", stop="max_tokens"), message("", stop="end_turn")):
-        llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(msg)))
+        llm = AnthropicLLM(LLMConfig(provider="anthropic"), client=fake_client(FakeMessages(msg)))
         with pytest.raises(LLMIncomplete):
             await llm.complete("s", "p")
 
@@ -223,7 +231,7 @@ async def test_anthropic_without_the_sdk_is_not_configured(monkeypatch: pytest.M
 
     monkeypatch.setitem(sys.modules, "anthropic", None)  # import anthropic -> ImportError
     with pytest.raises(LLMNotConfigured, match="openrag\\[anthropic\\]"):
-        await AnthropicLLM(LLMConfig()).complete("s", "p")
+        await AnthropicLLM(LLMConfig(provider="anthropic")).complete("s", "p")
 
 
 async def test_anthropic_errors_are_logged(caplog: pytest.LogCaptureFixture) -> None:
@@ -232,9 +240,9 @@ async def test_anthropic_errors_are_logged(caplog: pytest.LogCaptureFixture) -> 
     caplog.set_level(logging.WARNING, logger="openrag.generation")
     err = anthropic.NotFoundError("model: claude-typo not found", response=resp(404), body=None)
     with pytest.raises(LLMUnavailable):
-        await AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(error=err))).complete(
-            "s", "p"
-        )
+        await AnthropicLLM(
+            LLMConfig(provider="anthropic"), client=fake_client(FakeMessages(error=err))
+        ).complete("s", "p")
     assert any("404" in r.getMessage() and "claude-typo" in r.getMessage() for r in caplog.records)
 
 
@@ -315,14 +323,20 @@ async def test_openai_errors_are_logged(
 async def test_anthropic_only_finished_stop_reasons_are_answers(stop: str, match: str) -> None:
     from openrag.generation.errors import LLMIncomplete
 
-    llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(message("Half", stop=stop))))
+    llm = AnthropicLLM(
+        LLMConfig(provider="anthropic"),
+        client=fake_client(FakeMessages(message("Half", stop=stop))),
+    )
     with pytest.raises(LLMIncomplete, match=match):
         await llm.complete("s", "p")
 
 
 @pytest.mark.parametrize("stop", ["end_turn", "stop_sequence"])
 async def test_anthropic_finished_stop_reasons_return_the_text(stop: str) -> None:
-    llm = AnthropicLLM(LLMConfig(), client=fake_client(FakeMessages(message("Done.", stop=stop))))
+    llm = AnthropicLLM(
+        LLMConfig(provider="anthropic"),
+        client=fake_client(FakeMessages(message("Done.", stop=stop))),
+    )
     assert await llm.complete("s", "p") == "Done."
 
 
