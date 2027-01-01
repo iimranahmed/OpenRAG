@@ -126,6 +126,74 @@ _COLUMNS = """id, document_id, position, parent_id, content, metadata, entities,
 # Postgres truncates identifiers to 63 bytes. The longest derived name is
 # "<table>_embedding_hnsw_idx" (20 extra bytes), so a 40-byte limit keeps every derived
 # trigger/index name intact. All names are quoted, so any characters are fine.
+# Keyword search candidates (spec 015, #15). Scoring every row that shares a common
+# word with the question made search time grow with the table, so candidates come in
+# tiers: rows with a rare question word; if those are fewer than top_k, rows with all
+# the common words (heading matches first); if still fewer, rows with any question word.
+# The last two tiers stop after _KEYWORD_POOL visible rows (or top_k, if larger). Every candidate is ranked
+# with all the question words, as before. A word is common when the planner statistics
+# for the tsv column (pg_stats.most_common_elems, kept up to date by ANALYZE) say at
+# least _COMMON_LEXEME_FREQUENCY of rows contain it; without statistics every word is
+# rare and search behaves exactly as before. Values chosen by the benchmark in
+# benchmarks/keyword_search.py (research R3/R4 of spec 015).
+_COMMON_LEXEME_FREQUENCY = 0.01
+_KEYWORD_POOL = 2000
+
+_KEYWORD_SEARCH = (
+    """
+WITH stats AS (
+    SELECT u.e, u.f
+    FROM pg_stats s,
+         unnest(s.most_common_elems::text::text[], s.most_common_elem_freqs) AS u(e, f)
+    WHERE s.attname = 'tsv' AND s.tablename = {tname}
+      AND s.schemaname = (SELECT n.nspname FROM pg_class c
+                          JOIN pg_namespace n ON n.oid = c.relnamespace
+                          WHERE c.oid = to_regclass(quote_ident({tname})))
+),
+lx AS (
+    SELECT lexeme, coalesce((SELECT max(f) FROM stats WHERE e = lexeme), 0) AS freq
+    FROM unnest(tsvector_to_array(to_tsvector({cfg}::regconfig, %(text)s))) AS lexeme
+),
+q AS (
+    SELECT
+        nullif(array_to_string(array(SELECT {lex} FROM lx), ' | '), '')::tsquery AS rank_q,
+        nullif(array_to_string(array(SELECT {lex} FROM lx WHERE freq < {common}), ' | '),
+               '')::tsquery AS rare_q,
+        nullif(array_to_string(array(SELECT {lex} FROM lx WHERE freq >= {common}), ' & '),
+               '')::tsquery AS all_q,
+        nullif(array_to_string(array(SELECT {lex} || ':A' FROM lx WHERE freq >= {common}),
+               ' & '), '')::tsquery AS head_q
+),
+rare AS MATERIALIZED (
+    SELECT id FROM {table}, q
+    WHERE q.rare_q IS NOT NULL AND tsv @@ q.rare_q AND {acl} AND {src}
+),
+common AS MATERIALIZED (
+    SELECT id FROM (
+        (SELECT id FROM {table}, q
+         WHERE q.head_q IS NOT NULL AND tsv @@ q.head_q AND {acl} AND {src} LIMIT greatest({pool}, %(k)s))
+        UNION
+        (SELECT id FROM {table}, q
+         WHERE q.all_q IS NOT NULL AND tsv @@ q.all_q AND {acl} AND {src} LIMIT greatest({pool}, %(k)s))
+    ) AS c
+    WHERE (SELECT count(*) FROM rare) < %(k)s
+),
+fill AS MATERIALIZED (
+    SELECT id FROM {table}, q
+    WHERE (SELECT count(*) FROM rare) + (SELECT count(*) FROM common) < %(k)s
+      AND q.rank_q IS NOT NULL AND tsv @@ q.rank_q AND {acl} AND {src}
+    LIMIT greatest({pool}, %(k)s)
+),
+candidates AS (SELECT id FROM rare UNION SELECT id FROM common UNION SELECT id FROM fill)
+SELECT """
+    + _COLUMNS
+    + """, ts_rank(tsv, q.rank_q, 1) AS score
+FROM {table} JOIN candidates USING (id), q
+ORDER BY score DESC, id
+LIMIT %(k)s
+"""
+)
+
 _MAX_TABLE_NAME_BYTES = 40
 
 
@@ -504,34 +572,31 @@ class PgVectorStore:
         sources: Sequence[str] | None = None,
     ) -> list[ScoredChunk]:
         """Full-text search. Any query word may match (OR), so natural-language questions
-        work; chunks matching more words, or matching in their heading, rank higher."""
+        work; chunks matching more words, or matching in their heading, rank higher.
+
+        Only a bounded set of candidates is ranked (see ``_KEYWORD_SEARCH``): rows with a
+        rare question word first, then rows with all the common words, then rows with any
+        word, so a common word no longer makes search read the whole table. The caller
+        still gets ``min(top_k, visible matches)`` results."""
         if not self.keyword_search:
             raise RuntimeError("Keyword search is disabled for this store (keyword_search=False)")
-        stmt = sql.SQL(
-            """
-            WITH q AS (
-                SELECT nullif(array_to_string(array(
-                    SELECT """
-            + _TSQUERY_LEXEME
-            + """
-                    FROM unnest(tsvector_to_array(to_tsvector({cfg}::regconfig, %(text)s)))
-                         AS lexeme
-                ), ' | '), '')::tsquery AS tsq
-            )
-            SELECT """
-            + _COLUMNS
-            + """, ts_rank(tsv, q.tsq, 1) AS score
-            FROM {table}, q
-            WHERE q.tsq IS NOT NULL AND tsv @@ q.tsq AND """
-            + _ACL_CLAUSE
-            + " AND "
-            + _SOURCE_CLAUSE
-            + """
-            ORDER BY score DESC, id
-            LIMIT %(k)s
-            """
-        ).format(table=sql.Identifier(self.table), cfg=sql.Literal(self.text_search_config))
-        return await self._fetch(stmt, {"text": query}, principal, top_k, "pg_fts", sources)
+        return await self._fetch(
+            self.keyword_statement(), {"text": query}, principal, top_k, "pg_fts", sources
+        )
+
+    def keyword_statement(self) -> sql.Composed:
+        """The keyword search statement (parameters: text, user, groups, sources, k), for
+        ``search_keyword`` and for EXPLAIN in the benchmark."""
+        return sql.SQL(_KEYWORD_SEARCH).format(
+            table=sql.Identifier(self.table),
+            tname=sql.Literal(self.table),
+            cfg=sql.Literal(self.text_search_config),
+            lex=sql.SQL(_TSQUERY_LEXEME),
+            acl=sql.SQL(_ACL_CLAUSE),
+            src=sql.SQL(_SOURCE_CLAUSE),
+            common=sql.Literal(_COMMON_LEXEME_FREQUENCY),
+            pool=sql.Literal(_KEYWORD_POOL),
+        )
 
     def keyword_searcher(self) -> PgKeywordSearcher:
         """A searcher that runs ``search_keyword``, for use in a HybridRetriever."""

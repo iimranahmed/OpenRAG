@@ -24,8 +24,8 @@ and keep passing) before the implementation task they cover. Planner statistics 
 
 ## Phase 1: Setup
 
-- [ ] T001 Run `make lint typecheck test` and `make test-integration` (3 runs) on `015-keyword-search-performance` and record a green baseline and the leftover-table count (0)
-- [ ] T002 Create the `benchmarks/` package (`benchmarks/__init__.py`); confirm it stays out of the wheel (pyproject.toml `[tool.hatch...] packages = ["src/openrag"]`) and add it to the ruff and mypy paths in the Makefile `lint`/`typecheck` targets
+- [X] T001 Run `make lint typecheck test` and `make test-integration` (3 runs) on `015-keyword-search-performance` and record a green baseline and the leftover-table count (0)
+- [X] T002 Create the `benchmarks/` package (`benchmarks/__init__.py`); confirm it stays out of the wheel (pyproject.toml `[tool.hatch...] packages = ["src/openrag"]`) and add it to the ruff and mypy paths in the Makefile `lint`/`typecheck` targets
 
 ---
 
@@ -34,11 +34,11 @@ and keep passing) before the implementation task they cover. Planner statistics 
 **Purpose**: the corpus generator and timing harness that produce the before/after
 evidence (research R5, contract [benchmark-cli.md](./contracts/benchmark-cli.md)).
 
-- [ ] T003 [P] Unit tests in tests/test_benchmark_keyword.py for the pure parts of the generator: same seed and size give identical rows and questions; the word distribution is skewed (most common word in > 50% of rows, planted rare terms in ≤ 50 rows each); sources include `tiny` at ≤ 1%; a `narrow` group sees ≈ 1% of rows; every question kind in data-model.md BenchmarkQuestion.kind (including `no_access`) is present
-- [ ] T004 Implement the corpus and question generator in benchmarks/keyword_search.py (seeded Zipf-like vocabulary of everyday + technical words, planted rare terms, sources, ACL mix, question set with `relevant_ids` per data-model.md BenchmarkQuestion) so T003 passes
-- [ ] T005 Implement loading in benchmarks/keyword_search.py: refuse to run without `OPENRAG_BENCH_PG_URL`; create `bench_kw_<random>` through `PgVectorStore` (hash embedder) so schema and trigger are the real ones; bulk-load with `COPY`; `ANALYZE`; drop the table in a `finally` (and on SIGINT) unless `--keep`
-- [ ] T006 Implement timing and reporting in benchmarks/keyword_search.py: warm-up + `--repeat` timed runs of `PgVectorStore.search_keyword` per question; `--baseline` runs the pre-015 statement (copied into the module as `BASELINE_SQL`); per-kind median/p95, result count, hidden-returned count, relevance per research R5 (planted recall; all-words precision vs baseline; visible-count check via an exhaustive count query); `EXPLAIN (ANALYZE, BUFFERS)` of one `common` question; `--json PATH`; CLI per contract benchmark-cli.md
-- [ ] T007 Record the "before" figures: run `--baseline` at 100k and 1M chunks against a throwaway database and save the JSON reports outside the repo (for the ADR and PR, T024)
+- [X] T003 [P] Unit tests in tests/test_benchmark_keyword.py for the pure parts of the generator: same seed and size give identical rows and questions; the word distribution is skewed (most common word in > 50% of rows, planted rare terms in ≤ 50 rows each); sources include `tiny` at ≤ 1%; a `narrow` group sees ≈ 1% of rows; every question kind in data-model.md BenchmarkQuestion.kind (including `no_access`) is present
+- [X] T004 Implement the corpus and question generator in benchmarks/keyword_search.py (seeded Zipf-like vocabulary of everyday + technical words, planted rare terms, sources, ACL mix, question set with `relevant_ids` per data-model.md BenchmarkQuestion) so T003 passes
+- [X] T005 Implement loading in benchmarks/keyword_search.py: refuse to run without `OPENRAG_BENCH_PG_URL`; create `bench_kw_<random>` through `PgVectorStore` (hash embedder) so schema and trigger are the real ones; bulk-load with `COPY`; `ANALYZE`; drop the table in a `finally` (and on SIGINT) unless `--keep`
+- [X] T006 Implement timing and reporting in benchmarks/keyword_search.py: warm-up + `--repeat` timed runs of `PgVectorStore.search_keyword` per question; `--baseline` runs the pre-015 statement (copied into the module as `BASELINE_SQL`); per-kind median/p95, result count, hidden-returned count, relevance per research R5 (planted recall; all-words precision vs baseline; visible-count check via an exhaustive count query); `EXPLAIN (ANALYZE, BUFFERS)` of one `common` question; `--json PATH`; CLI per contract benchmark-cli.md
+- [X] T007 Record the "before" figures: run `--baseline` at 100k and 1M chunks against a throwaway database and save the JSON reports outside the repo (for the ADR and PR, T024)
 
 **Checkpoint**: before-figures exist; the harness can time any `search_keyword` change.
 
@@ -54,13 +54,13 @@ all-words pool (all-common questions) (FR-001, contract K7; research R1–R4).
 
 ### Tests for User Story 1 (MANDATORY - write first) ⚠️
 
-- [ ] T008 [P] [US1] Integration test in tests/test_pgvector.py: on an analysed table where one word is in every row and another in a few rows, a question with both words returns exactly the rows with the rare word first-tier (contract K4, K6a), ranked by both words (K5)
-- [ ] T009 [P] [US1] Integration test in tests/test_pgvector.py: a question made only of words present in every row still returns `top_k` results, all containing every question word (spec US1 scenario 3; contract K6b), and a heading (weight A) match is among them when one exists (FR-002)
-- [ ] T010 [P] [US1] Integration test in tests/test_pgvector.py: on a table that has never been analysed (no `pg_stats` rows for `tsv`), results equal today's OR-query results for the same question (research R2 edge case)
+- [X] T008 [P] [US1] Integration test in tests/test_pgvector.py: on an analysed table where one word is in every row and another in a few rows, a question with both words returns exactly the rows with the rare word first-tier (contract K4, K6a), ranked by both words (K5)
+- [X] T009 [P] [US1] Integration test in tests/test_pgvector.py: a question made only of words present in every row still returns `top_k` results, all containing every question word (spec US1 scenario 3; contract K6b), and a heading (weight A) match is among them when one exists (FR-002)
+- [X] T010 [P] [US1] Integration test in tests/test_pgvector.py: on a table that has never been analysed (no `pg_stats` rows for `tsv`), results equal today's OR-query results for the same question (research R2 edge case)
 
 ### Implementation for User Story 1
 
-- [ ] T011 [US1] In src/openrag/indexing/pgvector.py add `_COMMON_LEXEME_FREQUENCY = 0.01` and `_KEYWORD_POOL = 2000` with comments citing research R3/R4, and rewrite the `search_keyword` statement: lexemes with frequencies from `pg_stats` (schema-qualified to the store's table, `tsv` column; missing → 0), `rank_q`/`rare_q`/`all_q`/`head_q`, rare tier or capped heading + all-words tier, `ts_rank(tsv, rank_q, 1)` ordering; ACL and source clauses unchanged in every branch (plan Design steps 1–4; contract K1, K4–K7)
+- [X] T011 [US1] In src/openrag/indexing/pgvector.py add `_COMMON_LEXEME_FREQUENCY = 0.01` and `_KEYWORD_POOL = 2000` with comments citing research R3/R4, and rewrite the `search_keyword` statement: lexemes with frequencies from `pg_stats` (schema-qualified to the store's table, `tsv` column; missing → 0), `rank_q`/`rare_q`/`all_q`/`head_q`, rare tier or capped heading + all-words tier, `ts_rank(tsv, rank_q, 1)` ordering; ACL and source clauses unchanged in every branch (plan Design steps 1–4; contract K1, K4–K7)
 - [ ] T012 [US1] Run the benchmark at 100k and 1M (after-figures); if SC-001/SC-002 are missed, tune `_KEYWORD_POOL` (1,000 vs 2,000), `_COMMON_LEXEME_FREQUENCY` (0.5%/1%/2%) and, only if a plan regresses, one `SET LOCAL` planner option for the all-words branch (research R4 risk); record the chosen values and figures in research.md R3/R4
 
 **Checkpoint**: US1 tests pass; mixed and all-common questions are bounded.
@@ -79,14 +79,14 @@ SC-004); the integration tests below.
 
 ### Tests for User Story 2 (MANDATORY - write first) ⚠️
 
-- [ ] T013 [P] [US2] Integration test in tests/test_pgvector.py: a user who can see ~1% of rows that contain a common word, asking a question with a rare word that only hidden rows contain plus the common word, gets `min(top_k, visible matches)` results, none hidden (FR-004; contract K2, K3 — the fill tier)
-- [ ] T014 [P] [US2] Integration test in tests/test_pgvector.py: with `sources=["tiny"]` where `tiny` holds a small share of the matches, the result has `min(top_k, tiny's matches)` rows, all from `tiny` (FR-005; K2, K3)
-- [ ] T015 [P] [US2] Integration test in tests/test_pgvector.py: ranking still prefers rows matching more question words and heading matches, and ties come back in `id` order (FR-002; K5); questions with no searchable words return `[]` (K1); `keyword_search=False` still raises (K8)
-- [ ] T016 [P] [US2] Confirm the existing ACL and keyword tests in tests/test_pgvector.py (`test_keyword_search_ranks_stems_and_enforces_acl`, `test_keyword_search_handles_odd_queries`, the hidden-rows-do-not-shrink-results tests in vector/keyword/hybrid modes), the in-memory keyword tests and the startup/schema-check tests pass unchanged, and the diff adds no table, column, index or trigger (FR-007, FR-008)
+- [X] T013 [P] [US2] Integration test in tests/test_pgvector.py: a user who can see ~1% of rows that contain a common word, asking a question with a rare word that only hidden rows contain plus the common word, gets `min(top_k, visible matches)` results, none hidden (FR-004; contract K2, K3 — the fill tier)
+- [X] T014 [P] [US2] Integration test in tests/test_pgvector.py: with `sources=["tiny"]` where `tiny` holds a small share of the matches, the result has `min(top_k, tiny's matches)` rows, all from `tiny` (FR-005; K2, K3)
+- [X] T015 [P] [US2] Integration test in tests/test_pgvector.py: ranking still prefers rows matching more question words and heading matches, and ties come back in `id` order (FR-002; K5); questions with no searchable words return `[]` (K1); `keyword_search=False` still raises (K8)
+- [X] T016 [P] [US2] Confirm the existing ACL and keyword tests in tests/test_pgvector.py (`test_keyword_search_ranks_stems_and_enforces_acl`, `test_keyword_search_handles_odd_queries`, the hidden-rows-do-not-shrink-results tests in vector/keyword/hybrid modes), the in-memory keyword tests and the startup/schema-check tests pass unchanged, and the diff adds no table, column, index or trigger (FR-007, FR-008)
 
 ### Implementation for User Story 2
 
-- [ ] T017 [US2] In src/openrag/indexing/pgvector.py add the fill tier to the `search_keyword` statement: when the earlier tiers give fewer than `top_k` visible rows, add rows matching any question word not already present, capped at `_KEYWORD_POOL`, guarded so it only runs when needed (plan Design step 3; contract K3)
+- [X] T017 [US2] In src/openrag/indexing/pgvector.py add the fill tier to the `search_keyword` statement: when the earlier tiers give fewer than `top_k` visible rows, add rows matching any question word not already present, capped at `_KEYWORD_POOL`, guarded so it only runs when needed (plan Design step 3; contract K3)
 - [ ] T018 [US2] Run the benchmark at 1M and check SC-003 (relevance per kind vs `--baseline`, planted recall) and SC-004 (narrow-user, no-access and tiny-source counts, 0 hidden), and the `no_access` p95 against SC-001 (spec Edge Cases; research R1 "Known limit"); fix and re-run until met or, per research R1/R4, record any miss for the PR and ADR and raise it for a spec decision
 
 **Checkpoint**: US1 + US2 tests pass three runs in a row; benchmark shows SC-001..SC-004.
