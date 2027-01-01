@@ -303,3 +303,39 @@ def test_context_tokens_default_and_validation() -> None:
     with pytest.raises(ValidationError, match="llm.context_tokens"):
         LLMConfig(context_tokens=4096 + PROMPT_ALLOWANCE_TOKENS, max_tokens=4096)
     assert LLMConfig(context_tokens=8192, max_tokens=1024).context_tokens == 8192
+
+
+# --- Spec 014 US3 (#32): opting in to Claude or a hosted embedding model
+
+
+def _commented_block(section: str, marker: str) -> dict[str, object]:
+    """The commented-out settings after ``marker`` in one section of the example file,
+    uncommented: what a user gets by deleting the ``# `` in front of them."""
+    import yaml
+
+    text = EXAMPLE.read_text()
+    body = text[text.index(f"\n{section}:\n") :]
+    body = body[body.index(marker) :].split("\n\n", 1)[0]
+    lines = [line.strip()[2:] for line in body.splitlines()[1:] if line.strip().startswith("# ")]
+    settings = [line for line in lines if line.split(":", 1)[0].isidentifier() and ": " in line]
+    return dict(yaml.safe_load("\n".join(settings)))
+
+
+def test_example_claude_block_loads_as_claude() -> None:
+    from openrag.core.config import LLMConfig
+    from openrag.generation.factory import build_llm
+    from openrag.generation.llm_anthropic import AnthropicLLM
+
+    llm = LLMConfig(**_commented_block("llm", "# Claude instead"))  # type: ignore[arg-type]
+    assert (llm.provider, llm.model) == ("anthropic", "claude-sonnet-5-5")
+    assert llm.context_tokens == 200_000
+    assert isinstance(build_llm(llm), AnthropicLLM)
+
+
+def test_example_hosted_embeddings_block_loads() -> None:
+    from openrag.core.config import EmbeddingConfig
+
+    emb = EmbeddingConfig(**_commented_block("embeddings", "# A hosted model instead"))  # type: ignore[arg-type]
+    assert (emb.provider, emb.model, emb.dimensions) == ("openai", "text-embedding-3-small", 1536)
+    assert (emb.base_url, emb.api_key_env) == ("https://api.openai.com/v1", "OPENAI_API_KEY")
+    assert emb.send_dimensions is True

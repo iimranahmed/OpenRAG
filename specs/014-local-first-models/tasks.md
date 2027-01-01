@@ -97,13 +97,13 @@ description: "Tasks for 014 local-first models"
 
 ### Tests for User Story 3 (write first) ⚠️
 
-- [ ] T028 [P] [US3] Tests in tests/test_llm_adapters.py and tests/test_config.py: `llm: {provider: anthropic}` builds `AnthropicLLM` with model `claude-sonnet-5-5`, and spec 003's missing-extra / missing-key errors are unchanged (existing tests re-run with the provider now explicit)
-- [ ] T029 [P] [US3] Test in tests/test_config.py that the commented Claude and hosted-embedding blocks in openrag.yaml.example, when uncommented, load and resolve to the expected providers (parse the example with the comment markers removed)
+- [X] T028 [P] [US3] Tests in tests/test_llm_adapters.py and tests/test_config.py: `llm: {provider: anthropic}` builds `AnthropicLLM` with model `claude-sonnet-5-5`, and spec 003's missing-extra / missing-key errors are unchanged (existing tests re-run with the provider now explicit)
+- [X] T029 [P] [US3] Test in tests/test_config.py that the commented Claude and hosted-embedding blocks in openrag.yaml.example, when uncommented, load and resolve to the expected providers (parse the example with the comment markers removed)
 
 ### Implementation for User Story 3
 
-- [ ] T030 [US3] Add the commented opt-in blocks to openrag.yaml.example: Claude (`provider: anthropic`, model, effort, `ANTHROPIC_API_KEY`) and hosted embeddings (`base_url: https://api.openai.com/v1`, `api_key_env: OPENAI_API_KEY`, model, dimensions, `send_dimensions: true`) with the "new table + re-sync" note (FR-016)
-- [ ] T031 [US3] Verify deploy/Dockerfile still installs `.[postgres,anthropic]` (FR-015); add a comment there explaining why the extra stays
+- [X] T030 [US3] Add the commented opt-in blocks to openrag.yaml.example: Claude (`provider: anthropic`, model, effort, `ANTHROPIC_API_KEY`) and hosted embeddings (`base_url: https://api.openai.com/v1`, `api_key_env: OPENAI_API_KEY`, model, dimensions, `send_dimensions: true`) with the "new table + re-sync" note (FR-016)
+- [X] T031 [US3] Verify deploy/Dockerfile still installs `.[postgres,anthropic]` (FR-015); add a comment there explaining why the extra stays
 
 **Checkpoint**: switching to Claude is config-only, locally and in Docker.
 
