@@ -25,7 +25,7 @@ choices are in [`docs/adr/`](adr/README.md).
 | 1 | [F1.4 Hybrid retrieval](#f14-hybrid-retrieval) | 🟡 | [#10](https://github.com/iimranahmed/OpenRAG/issues/10), [#15](https://github.com/iimranahmed/OpenRAG/issues/15), ~~[#22](https://github.com/iimranahmed/OpenRAG/issues/22)~~ ✅ | P2 | M, M |
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | ✅ | ~~[#3](https://github.com/iimranahmed/OpenRAG/issues/3)~~ ✅, [#30](https://github.com/iimranahmed/OpenRAG/issues/30) | P2 | M |
 | 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | ~~[#13](https://github.com/iimranahmed/OpenRAG/issues/13)~~ ✅, ~~[#21](https://github.com/iimranahmed/OpenRAG/issues/21)~~ ✅ | — | — |
-| 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🧱 | [#4](https://github.com/iimranahmed/OpenRAG/issues/4) | P0 | L |
+| 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🟡 | ~~[#4](https://github.com/iimranahmed/OpenRAG/issues/4)~~ ✅ | P0 | L |
 | 2 | [F2.2 Jira connector](#f22-jira-connector) | 🧱 | [#7](https://github.com/iimranahmed/OpenRAG/issues/7) | P1 | L |
 | 2 | [F2.3 Confluence connector](#f23-confluence-connector) | 🧱 | [#8](https://github.com/iimranahmed/OpenRAG/issues/8) | P1 | L |
 | 2 | [F2.4 GitHub / GitLab connector](#f24-github--gitlab-connector) | ⬜ | _none yet_ | — | — |
@@ -160,10 +160,12 @@ groundedness check (later, with F3.2).
 ## Phase 2: Enterprise sources
 
 ### F2.1 Authentication and identity
-🧱 Stub: identity comes from dev-mode `X-OpenRAG-User` / `X-OpenRAG-Groups` headers.
-Issue #4 (P0, L). Breakdown: OIDC login (SAML later) · tokens for API clients ·
-group membership from the identity provider · mapping identity-provider users to each
-source's user IDs (needed for ACL matching) · disable dev headers outside dev mode.
+🟡 API authentication done (#4, spec 017, ADR 0014): `auth.mode` dev or secured;
+OpenID Connect tokens verified locally · client credentials for applications · verified
+email and token groups (renamed by `group_map`) matched against source ACLs ·
+administrators for sync and source listing · dev headers only in dev mode. Still to do:
+browser login for the web UI (#12) · SAML · group lookup from a directory (when tokens
+can't carry every group) · per-source user-ID mapping for sources that don't use emails.
 
 ### F2.2 Jira connector
 🧱 Stub (`connectors/jira.py` raises `NotImplementedError`). Issue #7 (P1, L). Depends

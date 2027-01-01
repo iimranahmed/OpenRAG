@@ -1,8 +1,10 @@
 """HTTP API.
 
-Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers; real SSO
-replaces them in Phase 2. Sync state (where each source's last sync stopped) is stored with
-the index, so it survives restarts when the index does (spec 006).
+Every endpoint except /v1/health runs as a caller resolved by ``openrag.auth`` (spec 017,
+ADR 0014): ``auth.mode: secured`` proves it with a provider token or client secret;
+``auth.mode: dev`` trusts the X-OpenRAG-User / X-OpenRAG-Groups headers and is for local
+use only. Sync state (where each source's last sync stopped) is stored with the index,
+so it survives restarts when the index does (spec 006).
 """
 
 from __future__ import annotations

@@ -78,3 +78,9 @@ def test_missing_or_short_secret_is_a_startup_error(env: dict[str, str]) -> None
 def test_two_clients_with_the_same_secret_are_refused() -> None:
     with pytest.raises(AuthSetupError, match="support-bot.*ops|ops.*support-bot"):
         ClientAuthenticator(CONFIGURED, {"SUPPORT_SECRET": SUPPORT, "ADMIN_SECRET": SUPPORT})
+
+
+def test_a_secret_shaped_like_a_token_is_refused() -> None:
+    """It would be sent to token verification and never match its client."""
+    with pytest.raises(AuthSetupError, match="support-bot.*looks like a token"):
+        ClientAuthenticator(CONFIGURED, {**ENV, "SUPPORT_SECRET": "a" * 20 + "." + "b" * 20 + ".c"})

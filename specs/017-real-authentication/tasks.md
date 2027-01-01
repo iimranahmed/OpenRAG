@@ -145,11 +145,11 @@ to a configured group; tokens whose groups need mapping, don't, or are missing.
 
 ## Phase 8: Polish & cross-cutting
 
-- [ ] T036 [P] tests/test_auth_oidc.py: timing test — 1,000 verifications with cached keys, p95 < 5 ms (SC-005); run it three times in a row before merge
-- [ ] T037 [P] docs/adr/0014-authenticate-api-callers.md: decision, identity → ACL terms, admin rule, dev mode, rejected alternatives (research R1–R10); link it from docs/adr/README.md
-- [ ] T038 [P] README.md: "Authentication" section (dev vs secured, OIDC setup for Keycloak, Okta, Entra ID with `upn`, Google; group claim setup and overage; admin group; client credentials; why unverified emails are ignored), update the "Try it" examples and API tables (401/403/503, admin-only endpoints), and an upgrade note (add `auth: {mode: dev}`), so a new administrator can connect a provider in under 15 minutes (SC-004, SC-007)
-- [ ] T039 [P] Update the `api/app.py` module docstring, docs/feature-breakdown.md (F2.1 status), and the constitution-referenced dev-header note where it says "replaced in Phase 2"
-- [ ] T040 Gates: `ruff check`, `ruff format --check`, `mypy src`, unit tests, the pgvector suite three runs in a row with 0 leftover tables
+- [X] T036 [P] tests/test_auth_oidc.py: timing test — 1,000 verifications with cached keys, p95 < 5 ms (SC-005); run it three times in a row before merge
+- [X] T037 [P] docs/adr/0014-authenticate-api-callers.md: decision, identity → ACL terms, admin rule, dev mode, rejected alternatives (research R1–R10); link it from docs/adr/README.md
+- [X] T038 [P] README.md: "Authentication" section (dev vs secured, OIDC setup for Keycloak, Okta, Entra ID with `upn`, Google; group claim setup and overage; admin group; client credentials; why unverified emails are ignored), update the "Try it" examples and API tables (401/403/503, admin-only endpoints), and an upgrade note (add `auth: {mode: dev}`), so a new administrator can connect a provider in under 15 minutes (SC-004, SC-007)
+- [X] T039 [P] Update the `api/app.py` module docstring, docs/feature-breakdown.md (F2.1 status), and the constitution-referenced dev-header note where it says "replaced in Phase 2"
+- [X] T040 Gates: `ruff check`, `ruff format --check`, `mypy src`, unit tests, the pgvector suite three runs in a row with 0 leftover tables
 - [ ] T041 Manual validation per quickstart.md with Keycloak in Docker (every row of the manual table, and the upgrade check); record results in the PR description
 
 ---

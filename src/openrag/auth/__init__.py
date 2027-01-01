@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from pathlib import Path
 
 import httpx
 from dotenv import dotenv_values
 
-from openrag.auth.clients import ClientAuthenticator
+from openrag.auth.clients import JWT_SHAPE, ClientAuthenticator
 from openrag.auth.errors import AuthError, AuthNotConfigured, AuthSetupError, ProviderUnavailable
 from openrag.auth.identity import principal_from_claims
 from openrag.auth.oidc import OIDCVerifier
@@ -45,9 +44,6 @@ def require_auth(config: OpenRAGConfig) -> AuthConfig:
     return config.auth
 
 
-_JWT_SHAPE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
-
-
 class Authenticator:
     """Resolves each request's caller; built once per app."""
 
@@ -71,7 +67,7 @@ class Authenticator:
             groups = {g.strip() for g in dev_groups.split(",") if g.strip()}
             return Principal(user_id=dev_user, groups=groups, admin=True, method="dev")
         credential = _bearer(authorization)
-        if _JWT_SHAPE.match(credential):
+        if JWT_SHAPE.match(credential):
             if self._oidc is None:
                 raise AuthError("Malformed token")
             claims = await self._oidc.verify(credential)

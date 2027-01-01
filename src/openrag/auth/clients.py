@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 from collections.abc import Mapping
 
 from openrag.auth.errors import AuthError, AuthSetupError
@@ -20,6 +21,8 @@ from openrag.core.models import Principal
 log = logging.getLogger("openrag.auth")
 
 MIN_SECRET_LENGTH = 32
+# Bearer values of this shape go to token verification, never to client matching.
+JWT_SHAPE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
 
 
 class ClientAuthenticator:
@@ -33,6 +36,11 @@ class ClientAuthenticator:
                 raise AuthSetupError(
                     f"auth.clients '{client.name}': the variable {client.secret_ref} "
                     f"(secret_ref) {problem}"
+                )
+            if JWT_SHAPE.match(secret):
+                raise AuthSetupError(
+                    f"auth.clients '{client.name}': the secret in {client.secret_ref} looks "
+                    "like a token (three dot-separated parts); use a random secret without dots"
                 )
             digest = hashlib.sha256(secret.encode()).digest()
             if digest in owners:

@@ -35,6 +35,7 @@ Workflow step 3).
 | [0009](0009-connectors-skip-and-report.md) | Connectors skip items they can't index and report them; one bad item never fails a sync | Accepted |
 | [0010](0010-answer-generation.md) | Answer generation: grounded prompts, numbered citations, pluggable providers | Accepted |
 | [0011](0011-persist-sync-state-with-the-index.md) | Store sync state with the index it describes | Accepted |
+| [0014](0014-authenticate-api-callers.md) | Authenticate API callers: OIDC tokens and client credentials, explicit dev mode | Accepted |
 
 ADRs 0001–0007 were written on 2026-12-28, after the fact, from the code, commit
 history and pull request reviews. Their dates are when each decision was made.
