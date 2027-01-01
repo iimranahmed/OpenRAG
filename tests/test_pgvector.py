@@ -792,7 +792,11 @@ async def test_hidden_rows_do_not_shrink_results_through_hnsw_index_path() -> No
     finally:
         await s.close()
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_hnsw_filtered_search_shrinks_without_iterative_scan() -> None:
@@ -837,7 +841,11 @@ async def test_hnsw_filtered_search_shrinks_without_iterative_scan() -> None:
     finally:
         await s.close()
         async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
-            await conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+            await conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )
 
 
 async def test_access_change_rewrites_acl_of_unchanged_rows(store, two_sources) -> None:  # type: ignore[no-untyped-def]
