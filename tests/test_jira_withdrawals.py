@@ -316,3 +316,21 @@ async def test_per_issue_level_holders_do_not_count_as_the_account(
     site, _ = level_site(holder)
     result = await Index().sync(connector(site))
     assert [(s.path, s.reason) for s in result.skipped] == [("PAY", "permission_unresolved")]
+
+
+async def test_adding_the_account_to_the_level_brings_the_project_back() -> None:
+    """Only the account's own groups changed: the fingerprint must still force a full
+    re-index, or issues not updated since would stay withdrawn."""
+    site, issue = level_site(group("secteam"))
+    issue.security = "L1"  # type: ignore[attr-defined]
+    site.add_project("CORE", group("everyone"))
+    site.add_issue("CORE", "Other", "keeps the cursor moving")
+    issue.updated -= timedelta(days=1)  # type: ignore[attr-defined]  # before the cursor
+    index = Index()
+    result = await index.sync(connector(site, projects=["PAY", "CORE"]))
+    assert [s.path for s in result.skipped] == ["PAY"]
+    site.groups["secteam"].members.add("bot")
+    result = await index.sync(connector(site, projects=["PAY", "CORE"]))
+    assert result.skipped == []
+    assert await index.finds("alice@acme.test")  # not updated, yet indexed again
+    assert not await index.finds("bob@acme.test")
