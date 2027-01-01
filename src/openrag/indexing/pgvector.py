@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from openrag.core.interfaces import Embedder, SyncInProgress, SyncInterrupted, SyncState
-from openrag.core.models import ACL, Chunk, Principal, ScoredChunk
+from openrag.core.models import ACL, Chunk, DocumentSelector, Principal, ScoredChunk
 
 try:
     import numpy as np
@@ -479,6 +479,16 @@ class PgVectorStore:
         )
         async with self.pool.connection() as conn:
             await conn.execute(query, (document_id,))
+
+    async def delete_matching(self, selector: DocumentSelector) -> None:
+        query = sql.SQL(
+            "DELETE FROM {table} WHERE metadata->>'source_name' = %s"
+            " AND starts_with(document_id, %s) AND metadata @> %s"
+        ).format(table=sql.Identifier(self.table))
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                query, (selector.source_name, selector.id_prefix, Jsonb(selector.metadata))
+            )
 
     async def search(
         self,

@@ -58,8 +58,16 @@ async def ingest(
     """Run one sync for a connector. Re-ingesting a document replaces its old chunks."""
     result = SyncResult(source=connector.name)
     async for document in connector.fetch(since=since):
+        replaces = document.replaces
+        if replaces is not None and replaces.source_name != connector.name:
+            raise ValueError(
+                f"connector {connector.name} tried to replace documents of source "
+                f"{replaces.source_name}"
+            )
         chunks = chunker.chunk(document)
         for store in stores:
+            if replaces is not None:
+                await store.delete_matching(replaces)
             await store.delete_document(document.id)
             await store.upsert(chunks)
         result.documents += 1

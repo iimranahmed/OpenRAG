@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from openrag.connectors.atlassian.adf import adf_to_text
-from openrag.core.models import ACL, Document, SourceType
+from openrag.core.models import ACL, Document, DocumentSelector, SourceType
 
 
 def parse_time(value: Any) -> datetime | None:
@@ -108,6 +108,7 @@ def issue_document(
         },
         acl=acl,
         updated_at=updated or datetime.now(UTC),
+        replaces=comment_documents(source, issue),
     )
 
 
@@ -127,6 +128,8 @@ def comment_document(
         metadata={
             "issue_key": key,
             "issue_id": str(issue["id"]),
+            "project": _name((issue.get("fields") or {}).get("project"), "key")
+            or key.rsplit("-", 1)[0],
             "visibility": {"type": visibility.get("type"), "value": visibility.get("value")},
         },
         acl=acl,
@@ -138,8 +141,16 @@ def comment_id(source: str, issue: dict[str, Any], comment: dict[str, Any]) -> s
     return f"{source}:{issue['id']}#comment-{comment['id']}"
 
 
-def withdrawal(source: str, document_id: str) -> Document:
-    """Replaces an earlier copy with nothing (FR-009a): no content, visible to no one."""
+def comment_documents(source: str, issue: dict[str, Any]) -> DocumentSelector:
+    """Every separate comment document of an issue. Writing the issue (or withdrawing
+    it) replaces them all; the comments still restricted are yielded again after it, so
+    one that was deleted or re-restricted out of the connector's sight goes (review 3)."""
+    return DocumentSelector(source_name=source, id_prefix=f"{source}:{issue['id']}#comment-")
+
+
+def withdrawal(source: str, document_id: str, replaces: DocumentSelector | None = None) -> Document:
+    """Replaces an earlier copy with nothing (FR-009a): no content, visible to no one.
+    With ``replaces``, every stored document it matches goes too."""
     return Document(
         id=document_id,
         source=SourceType.JIRA,
@@ -148,4 +159,5 @@ def withdrawal(source: str, document_id: str) -> Document:
         content="",
         metadata={"withdrawn": True},
         acl=ACL(),
+        replaces=replaces,
     )

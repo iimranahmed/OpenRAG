@@ -38,7 +38,9 @@ class Index:
         return result
 
     async def finds(self, email: str, text: str = SECRET) -> bool:
-        hits = await self.store.search(text, Principal(user_id=email), 50)
+        """Whether a member of the site-wide group ``everyone`` with this email finds it."""
+        caller = Principal(user_id=email, groups={"everyone"})
+        hits = await self.store.search(text, caller, 50)
         return any(text in h.chunk.content for h in hits)
 
 
@@ -109,3 +111,93 @@ async def test_unreadable_issue_still_withdraws_its_comments() -> None:
     assert [s.reason for s in conn.skipped()] == ["unreadable"]
     assert not await index.finds("bob@acme.test")
     assert not await index.finds("alice@acme.test")
+
+
+# --- finding 3: comment documents that are not yielded again are withdrawn ----------
+
+
+async def test_lifted_comment_restriction_withdraws_the_separate_copy() -> None:
+    """Lifting a restriction while the issue narrows: the old comment copy (Devs) would
+    be wider than the issue (alice only) now is."""
+    site = FakeJira()
+    team(site)
+    site.add_project(
+        "PAY",
+        group("everyone"),
+        roles={"10": ("Devs", [user_actor("alice"), user_actor("bob"), user_actor("bot")])},
+        levels={"L1": ("Alice only", [user("alice"), user("bot")])},
+    )
+    issue = site.add_issue("PAY", "Acquisition", "plain")
+    comment = site.add_comment(
+        issue, "alice", SECRET, visibility={"type": "role", "value": "Devs", "identifier": "10"}
+    )
+    index = Index()
+    await index.sync(connector(site))
+
+    comment.visibility = None
+    issue.security = "L1"
+    later(issue)
+    await index.sync(connector(site))
+    assert await index.finds("alice@acme.test")
+    assert not await index.finds("bob@acme.test")
+
+
+def comment_site(bot_in_devs: bool = True) -> tuple[FakeJira, object, object]:
+    site = FakeJira()
+    team(site)
+    site.add_group("secteam", "alice")
+    actors = [user_actor("alice"), user_actor("bob")] + ([user_actor("bot")] if bot_in_devs else [])
+    site.add_project("PAY", group("everyone"), roles={"10": ("Devs", actors)})
+    issue = site.add_issue("PAY", "Acquisition", "plain")
+    comment = site.add_comment(
+        issue, "alice", SECRET, visibility={"type": "role", "value": "Devs", "identifier": "10"}
+    )
+    return site, issue, comment
+
+
+async def test_comment_re_restricted_out_of_sight_is_withdrawn() -> None:
+    """probe1 p2: the comment is re-restricted to a group the connector account is not
+    in, so Jira stops listing it to the connector. Its old document (Devs) must go."""
+    site, issue, comment = comment_site()
+    index = Index()
+    await index.sync(connector(site))
+    assert await index.finds("bob@acme.test")
+
+    issue.comments.remove(comment)  # what Jira does when the bot may no longer see it
+    later(issue)
+    await index.sync(connector(site))
+    assert not await index.finds("bob@acme.test")
+    assert not await index.finds("alice@acme.test")
+    assert await index.finds("bob@acme.test", "plain")
+
+
+async def test_deleted_comment_is_withdrawn_and_others_stay() -> None:
+    site, issue, comment = comment_site()
+    other = site.add_comment(
+        issue,
+        "alice",
+        "second restricted note",
+        visibility={"type": "role", "value": "Devs", "identifier": "10"},
+    )
+    index = Index()
+    await index.sync(connector(site))
+    issue.comments.remove(comment)
+    later(issue)
+    await index.sync(connector(site))
+    assert not await index.finds("bob@acme.test")
+    assert await index.finds("bob@acme.test", "second restricted note")
+    assert other in issue.comments
+
+
+async def test_withdrawing_an_issue_withdraws_comments_it_no_longer_lists() -> None:
+    site, issue, comment = comment_site()
+    site.add_group("nobody")
+    site.projects["PAY"].levels = {"L9": ("Nobody", [group("nobody")])}
+    index = Index()
+    await index.sync(connector(site))
+    issue.comments.remove(comment)
+    issue.security = "L9"  # no one may see the issue now
+    later(issue)
+    await index.sync(connector(site))
+    assert not await index.finds("bob@acme.test")
+    assert not await index.finds("bob@acme.test", "plain")

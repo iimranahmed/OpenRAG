@@ -41,6 +41,7 @@ from openrag.connectors.jira.access import (
 )
 from openrag.connectors.jira.documents import (
     comment_document,
+    comment_documents,
     comment_id,
     issue_document,
     parse_time,
@@ -382,9 +383,8 @@ class _Run:
             if exc.status != 404:
                 raise
             self._skip(key, f"comments returned HTTP {exc.status}", "unreadable")
-            yield withdrawal(self.name, issue_doc_id)
+            yield withdrawal(self.name, issue_doc_id, comment_documents(self.name, issue))
             return
-        restricted = [c for c in comments if c.get("visibility")]
         try:
             if perms is None:
                 raise Unresolved("issue outside the configured projects")
@@ -393,9 +393,7 @@ class _Run:
             self._skip(key, str(exc))
             access = frozenset()
         if not access:  # unresolved, or no one may see it: remove any earlier copy
-            yield withdrawal(self.name, issue_doc_id)
-            for c in restricted:
-                yield withdrawal(self.name, comment_id(self.name, issue, c))
+            yield withdrawal(self.name, issue_doc_id, comment_documents(self.name, issue))
             return
         assert perms is not None
         shared: list[dict[str, Any]] = []
@@ -429,7 +427,7 @@ class _Run:
             doc = issue_document(self.name, self.options.url, issue, shared, to_acl(access, lig))
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             self._skip(key, type(exc).__name__, "unreadable")
-            doc = withdrawal(self.name, issue_doc_id)
-        yield doc
+            doc = withdrawal(self.name, issue_doc_id, comment_documents(self.name, issue))
+        yield doc  # replaces every separate comment document; those still due follow
         for d in separate:
             yield d

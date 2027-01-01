@@ -8,7 +8,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from openrag.core.models import Chunk, Document, Principal, ScoredChunk, SkippedFile
+from openrag.core.models import (
+    Chunk,
+    Document,
+    DocumentSelector,
+    Principal,
+    ScoredChunk,
+    SkippedFile,
+)
 
 
 @runtime_checkable
@@ -64,6 +71,10 @@ class ChunkStore(Searcher, Protocol):
     async def upsert(self, chunks: Sequence[Chunk]) -> None: ...
 
     async def delete_document(self, document_id: str) -> None: ...
+
+    async def delete_matching(self, selector: DocumentSelector) -> None:
+        """Delete every document the selector matches (ADR 0013)."""
+        ...
 
     async def document_chunks(self, document_id: str, principal: Principal) -> list[Chunk]:
         """Chunks of one document the principal may see, ordered by position (spec 013)."""

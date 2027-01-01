@@ -7,7 +7,14 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 
-from openrag.core.models import Chunk, Principal, ScoredChunk, in_sources
+from openrag.core.models import (
+    Chunk,
+    DocumentSelector,
+    Principal,
+    ScoredChunk,
+    in_sources,
+    matches,
+)
 
 _TOKEN = re.compile(r"[a-z0-9_]+")
 
@@ -39,6 +46,10 @@ class InMemoryKeywordStore:
 
     async def delete_document(self, document_id: str) -> None:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
+            del self._chunks[cid], self._tf[cid]
+
+    async def delete_matching(self, selector: DocumentSelector) -> None:
+        for cid in [cid for cid, c in self._chunks.items() if matches(c, selector)]:
             del self._chunks[cid], self._tf[cid]
 
     async def search(

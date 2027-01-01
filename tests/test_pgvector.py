@@ -83,6 +83,20 @@ async def test_upsert_is_idempotent_and_delete_document(store) -> None:  # type:
     assert await store.count() == 0
 
 
+async def test_delete_matching(store) -> None:  # type: ignore[no-untyped-def]
+    """ADR 0013: the same selector semantics as the in-memory stores."""
+    from psycopg import sql
+    from test_delete_matching import check_delete_matching
+
+    async def left() -> set[str]:
+        query = sql.SQL("SELECT DISTINCT document_id FROM {}").format(sql.Identifier(store.table))
+        async with store.pool.connection() as conn:
+            rows = await (await conn.execute(query)).fetchall()
+        return {r[0] for r in rows}
+
+    await check_delete_matching(store, left)
+
+
 async def test_dimension_mismatch_is_reported(store) -> None:  # type: ignore[no-untyped-def]
     from openrag.indexing.pgvector import PgVectorStore
 

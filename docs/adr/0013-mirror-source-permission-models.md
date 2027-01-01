@@ -46,7 +46,23 @@ ACL itself:
    members of every group expanded by rule 3, `logged_in_group`) and the list of
    expanded groups; a different fingerprint at the next sync forces a full re-index,
    as ADR 0008 does for configured access.
-5. The store schema and the shared ACL filter are unchanged.
+5. **Withdrawing what can no longer be named**: a connector sometimes cannot list the
+   documents it must withdraw, because the source stops showing them to it (a comment
+   re-restricted to a group the sync account is not in, a deleted comment, a project
+   the account can no longer browse). For that, a document may carry a typed
+   `replaces: DocumentSelector` (`source_name`, `id_prefix`, exact `metadata` values).
+   `ingest()` first deletes, in every store, all documents the selector matches, then
+   writes the document; the connector yields again, after it, those that still exist.
+   A Jira issue document replaces `jira:<issue id>#comment-*`, so a comment that
+   vanished from the issue's list loses its copy; a skipped project yields one
+   withdrawal that replaces every document with `metadata.project = <key>`. This is
+   the one store addition: `ChunkStore.delete_matching(selector)`, in every store
+   (in-memory keyword and vector, pgvector), matching on the chunk metadata
+   `source_name` the chunker already records. `ingest()` refuses a selector naming
+   another source than the connector's. It is deliberately minimal and should fold
+   into the typed sync contract (what a connector may ask the stores to add, replace
+   and delete) requested in the review of #40, when that is written.
+6. The store schema and the shared ACL filter are unchanged.
 
 For Jira this needs a sync account with the "Administer Jira" global permission, which
 is the only way to read permission schemes and security level members.
@@ -54,7 +70,8 @@ is the only way to read permission schemes and security level members.
 ## Consequences
 
 - Restricted issues and comments are searchable by exactly the people the source
-  shows them to, through every retrieval mode, with no store change.
+  shows them to, through every retrieval mode; the only store change is
+  `delete_matching` (no schema or filter change).
 - Group overlaps become user lists on the affected documents; a membership change in
   those groups costs a full re-index of the source (detected by the fingerprint).
 - Content whose permissions can't be mirrored is missing from search, visibly

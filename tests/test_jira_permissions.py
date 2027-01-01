@@ -321,6 +321,7 @@ async def test_restricted_comment_gets_its_own_narrower_document() -> None:
     assert cdoc.metadata == {
         "issue_key": "PAY-1",
         "issue_id": issue.id,
+        "project": "PAY",
         "visibility": {"type": "role", "value": "Developers"},
     }
 

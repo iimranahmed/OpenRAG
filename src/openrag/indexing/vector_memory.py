@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from openrag.core.interfaces import Embedder
-from openrag.core.models import Chunk, Principal, ScoredChunk, in_sources
+from openrag.core.models import (
+    Chunk,
+    DocumentSelector,
+    Principal,
+    ScoredChunk,
+    in_sources,
+    matches,
+)
 
 
 class InMemoryVectorStore:
@@ -34,6 +41,10 @@ class InMemoryVectorStore:
 
     async def delete_document(self, document_id: str) -> None:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
+            del self._chunks[cid]
+
+    async def delete_matching(self, selector: DocumentSelector) -> None:
+        for cid in [cid for cid, c in self._chunks.items() if matches(c, selector)]:
             del self._chunks[cid]
 
     async def search(
