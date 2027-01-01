@@ -19,7 +19,9 @@ Additive change: existing fields are unchanged.
 ```
 
 - `skipped` lists at most 50 entries; `skipped_count` is always the full total.
-- `reason` is `binary` or `unreadable`. A folder that can't be listed or entered is
+- `reason` is `binary` or `unreadable`; Jira sources (spec 016) also report
+  `permission_unresolved` for a project, issue or comment whose Jira permissions could
+  not be mirrored exactly (see `specs/016-jira-connector/contracts/sync.md`). A folder that can't be listed or entered is
   reported once, with a trailing `/` (e.g. `{"path": "private/", "reason": "unreadable"}`),
   but only if the source could include files from it: not when the `include` patterns
   can't reach it, and for git sources not when it holds no tracked files.

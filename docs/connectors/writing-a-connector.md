@@ -19,7 +19,17 @@ A connector turns a source system into a stream of `Document`s. It must:
    `openrag.connectors.errors.SourceUnavailable(source, path, reason)` **before yielding
    any document**, so nothing is written. The API turns it into a 409 naming the source
    and what to fix; the CLI into exit status 1. Don't use it for single bad items, and
-   don't treat a source that is merely empty as an error.
+   don't treat a source that is merely empty as an error. A remote source that stops
+   responding part-way (retries exhausted) may raise it after documents were written,
+   as long as each written document is complete and correctly permissioned; the stored
+   cursor does not move, so the next sync redoes the range.
+8. If the source has its own permission model, mirror it as ADR 0013 describes: match
+   people by email and groups by name, never guess a grant you can't resolve (skip and
+   report it with reason `permission_unresolved`), compute "both must hold" rules with
+   `openrag.connectors.jira.access.intersect`, and withdraw earlier copies of items you
+   now exclude by yielding an empty document with the same id. Atlassian sources can
+   reuse `openrag.connectors.atlassian` (HTTP client with retries and paging,
+   identity lookups, ADF to text).
 
 See `src/openrag/connectors/files.py` for a complete, minimal example, and
 `tests/test_connectors.py` for how to test one.

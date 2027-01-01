@@ -1,6 +1,6 @@
 # Contract: syncing a Jira source
 
-`POST /v1/sources/{name}/sync[?full=true]` and `openrag sync <name> [--full]`, as for
+`POST /v1/sources/{name}/sync[?full=true]`, as for
 every source. Jira sources stop returning 501.
 
 ## Success (200)
@@ -26,7 +26,10 @@ every source. Jira sources stop returning 501.
   `<issue key> comment <id>` ([data-model.md](../data-model.md) SkippedItem).
 - `cursor` format: [data-model.md](../data-model.md) Cursor. Clients treat it as opaque.
 
-## Whole-source errors (409 `SourceUnavailable`; CLI exit status 1)
+## Whole-source errors (409 `SourceUnavailable`)
+
+(The CLI has no command that syncs a configured source yet, so there is no CLI
+exit status to specify here.)
 
 Detected before any document is written, except the last row. The stored cursor is
 unchanged in every case.
