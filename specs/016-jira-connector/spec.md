@@ -138,11 +138,24 @@ index is unchanged.
   indexed and are reported (FR-010a).
 - **Per-issue grants** (reporter, assignee, a user or group custom field): resolved
   per issue to the concrete users or groups on that issue.
-- **Issue moved to another project or security level changed**: the issue's update
-  makes it reappear in the incremental sync, and its access is recomputed.
+- **Issue moved to another configured project, or its security level changed**: the
+  issue's update makes it reappear in the incremental sync, and its access is
+  recomputed, as long as the sync account can still see it.
+- **Jira hides an item from the sync account** (this is neither a deletion nor a
+  move; security review findings 2–4): an issue put under a security level that
+  excludes the account, a comment re-restricted to a group the account is not in, a
+  project the account can no longer browse. Jira's search no longer returns them, so
+  they cannot be re-indexed one by one. A project with any level that excludes the
+  account is skipped and reported (naming the level) and everything indexed from it is
+  withdrawn; a project the account can't browse is skipped as `unreadable` and
+  withdrawn the same way, while the other projects still sync; re-indexing an issue
+  removes every comment document it no longer lists (ADR 0013 rule 5).
 - **Issue deleted in Jira, or moved out of the configured projects**: removal from
   the index depends on deletion handling (#6); until then it stays searchable under its
   last known access. Documented as a known limitation.
+- **Deactivated Jira accounts**: get no access through any individual grant (role
+  actor, user grant, project lead, reporter, assignee, user field); deactivating a
+  project-level account forces a full re-index.
 - **Rate limiting (HTTP 429) or temporary server errors**: retried with back-off; if
   retries run out, the sync fails as a whole and the stored position is not advanced.
 - **Very large descriptions or comment threads**: indexed in full through the normal

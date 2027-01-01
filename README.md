@@ -484,7 +484,11 @@ sources:
    `export JIRA_TOKEN=...` (never put it in `openrag.yaml`).
 2. The account needs the **Administer Jira** global permission: it is the only way to
    read permission schemes and issue security levels. Without it the sync fails with a
-   409 that says so.
+   409 that says so. It must also be a member of **every issue security level** of the
+   configured projects (directly, through a group or role, or as project lead): Jira
+   hides the issues of a level from accounts outside it, so OpenRAG could never update
+   or remove them. A project with a level that leaves the account out is skipped, with
+   the level named, and its documents are removed.
 3. Sync: `curl -X POST localhost:8000/v1/sources/payments-jira/sync` (add `?full=true`
    to re-read everything).
 
@@ -502,6 +506,10 @@ Who sees what:
 - Anything OpenRAG cannot mirror exactly (e.g. a grant to one product's users, or a
   Service Management customer grant) is **not indexed**: the sync result lists it
   with reason `permission_unresolved`, and any earlier copy is removed.
+- A configured project that no longer exists or that the account can no longer browse
+  is listed with reason `unreadable`; the other projects still sync, and everything
+  indexed from it earlier is removed.
+- Deactivated Jira accounts get no access.
 - Syncs are incremental (issues updated since the last sync); a change to any
   permission setting makes the next sync re-index the whole source.
 

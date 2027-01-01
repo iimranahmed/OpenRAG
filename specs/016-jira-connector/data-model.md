@@ -127,9 +127,19 @@ indexed without it.
 A `Document` yielded only to remove an earlier copy (FR-009a): same id as the issue
 or restricted-comment document it replaces, empty `content`, `ACL()` (allows no one),
 metadata `{"withdrawn": true}`. Yielded for: an issue skipped as
-`permission_unresolved` or resolving to no one; every issue of a skipped project; a
-restricted comment that is skipped or resolves to no one. The pipeline deletes the old
+`permission_unresolved` or resolving to no one; a restricted comment that is skipped,
+resolves to no one, or folds into its issue document. The pipeline deletes the old
 chunks and stores none.
+
+A document may also carry `replaces` (a `DocumentSelector`, ADR 0013 rule 5), applied
+in every store before it is written:
+
+- every issue document and issue withdrawal replaces `<source>:<issue id>#comment-*`:
+  a comment that vanished from the issue's list (deleted, or re-restricted out of the
+  sync account's sight) loses its document; those still restricted are yielded again;
+- a skipped project yields one withdrawal with id `<source>:project/<KEY>` that
+  replaces every document of the source with `metadata.project == KEY` (issue and
+  comment documents both record it).
 
 ## SkippedItem (sync result)
 
@@ -137,8 +147,9 @@ Reuses `SkippedFile` (`path`, `reason`); the `reason` literal gains one value:
 
 | reason | path | When |
 |---|---|---|
-| `permission_unresolved` | `PAY` (a project key) | a browse grant of the project cannot be resolved; the whole project is skipped |
-| `permission_unresolved` | `PAY-12` | the issue's security level or a per-issue holder cannot be resolved |
+| `permission_unresolved` | `PAY` (a project key) | a browse grant of the project cannot be resolved, or one of its security levels does not surely include the sync account; the whole project is skipped and withdrawn |
+| `unreadable` | `PAY` (a project key) | the project does not exist or the sync account cannot browse it; skipped and withdrawn, the other projects sync |
+| `permission_unresolved` | `PAY-12` | the issue's security level or a per-issue holder cannot be resolved, or its security field is missing (project with a scheme) or not understood |
 | `permission_unresolved` | `PAY-12 comment 10071` | a restricted comment's visibility cannot be resolved |
 | `unreadable` | `PAY-12` | the issue's content could not be read or converted |
 
@@ -154,7 +165,9 @@ documents currently indexed. Carried in the cursor. After an incremental sync:
 
 SHA-256 (hex) of canonical JSON (sorted keys, sorted lists) of, for each configured
 project in key order: browse grants (holder type + parameter), resolved role actors,
-security levels with their member holders; plus the member emails of every group in
+security levels with their member holders, why the project is unresolved (if it is),
+and the resolved email of every project-level account (user grants, level users, role
+actors, lead; none when hidden or deactivated); plus the member emails of every group in
 E, the `logged_in_group` setting, and the set of project keys. At the start of a sync
 it is computed over the cursor's E and compared with the cursor's fingerprint; at the
 end it is computed over the new E and stored.

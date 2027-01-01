@@ -29,12 +29,16 @@ ACL itself:
 1. **Identity**: users are matched to OpenRAG users by email address (lower-cased);
    groups by the source's group name, unchanged. A user whose email is not visible
    gets no individual entry (access only through groups); this only narrows access.
+   A deactivated account gets no entry at all, as in the source.
 2. **Fail closed**: a grant that cannot be turned into concrete users or groups (an
    unknown holder type, a product-scoped role, "any logged-in user" without a
    configured `logged_in_group`) is never guessed. The affected item (or whole
    project) is skipped and reported (`permission_unresolved`), and any copy indexed
    earlier is **withdrawn**: the connector yields an empty document with the same id,
-   which removes its chunks.
+   which removes its chunks. The same applies when the source would hide items from
+   the sync account itself (for Jira, a security level the account is not surely in):
+   such items could never be re-read or withdrawn one by one later, so the whole
+   project is skipped until the account is added.
 3. **Intersections are computed, not approximated**: "both must hold" rules go
    through one function that keeps identical terms, treats anonymous and "logged-in"
    as neutral against named users and groups, keeps a user against a group only if
@@ -79,7 +83,9 @@ is the only way to read permission schemes and security level members.
 - People must be identified by email in OpenRAG (dev headers today, SSO with #4); a
   caller sending a differently-cased email gets less access, never more.
 - The sync account is powerful; its token must be handled as a secret (environment
-  variable named in config, never logged).
+  variable named in config, never logged). It must also be able to see everything it
+  indexes (for Jira: a member of every issue security level), or the project is
+  skipped.
 - Deleted items and items moved out of scope still need deletion handling (#6).
 
 ## Alternatives considered

@@ -237,13 +237,29 @@ All endpoints are Jira Cloud platform REST API **v3**, relative to the site URL
   unresolved or resolves to no one, the connector yields a *withdrawal* document with
   the same id, empty content and an ACL allowing no one. `ingest()` deletes the old
   chunks and writes none (the chunker produces no chunks for empty content; a test
-  pins this). For a skipped project, the connector pages the project's issue ids
-  (`fields=id`) and withdraws each. This reuses the existing pipeline; no store change.
-- **Known limitation** (until #6): deleting an issue, moving it out of the configured
-  projects, or deleting a restricted comment leaves the old document indexed with the
-  access it had then; lifting a comment restriction leaves a duplicate narrower copy.
-  A deleted or moved issue stays visible to those who could see it before (as for
-  files today); nothing else keeps wider access than Jira gives now.
+  pins this).
+- **Revised after the security review** (ADR 0013 rule 5): withdrawing by id is not
+  enough when Jira stops showing an item to the sync account, because the connector
+  can no longer name it. A Jira search does not return an issue under a security level
+  that excludes the account, a re-restricted or deleted comment drops out of the
+  issue's comment list, and a project the account can no longer browse cannot be
+  searched at all. So a document may carry `replaces: DocumentSelector`, applied by
+  `ingest()` through `ChunkStore.delete_matching` before the document is written:
+  - every issue document (or issue withdrawal) replaces all of that issue's comment
+    documents (`jira:<id>#comment-` prefix); the still-restricted ones follow it;
+  - a skipped project (unresolved, unreadable, or a security level that excludes the
+    account) is withdrawn with one document replacing every document whose metadata
+    `project` is its key, instead of paging its issues through search;
+  - a level that excludes the account fails the project closed at the start of the
+    sync: `load_project` checks every level against the account's own id and groups
+    (`/myself?expand=groups`); per-issue holders don't count, since they include the
+    account only on some issues.
+- **Known limitation** (until #6): deleting an issue, or moving it to a project
+  outside the configured ones, leaves its old document indexed with the access it had
+  then: those who could see it before still can (as for files today). Earlier drafts
+  said lifting a comment restriction only left a narrower copy; that was wrong: if the
+  issue was narrowed at the same time, the old comment copy was wider than the issue.
+  Every issue document now replaces its comment documents, so it no longer happens.
 
 ## R10. Configuration
 

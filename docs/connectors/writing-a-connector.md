@@ -27,7 +27,11 @@ A connector turns a source system into a stream of `Document`s. It must:
    people by email and groups by name, never guess a grant you can't resolve (skip and
    report it with reason `permission_unresolved`), compute "both must hold" rules with
    `openrag.connectors.jira.access.intersect`, and withdraw earlier copies of items you
-   now exclude by yielding an empty document with the same id. Atlassian sources can
+   now exclude by yielding an empty document with the same id. When the source stops
+   showing you an item, so you cannot name it, set `replaces` on a document to a
+   `DocumentSelector` (your source name, an id prefix, metadata values): `ingest()`
+   deletes everything it matches before writing that document (ADR 0013 rule 5).
+   Atlassian sources can
    reuse `openrag.connectors.atlassian` (HTTP client with retries and paging,
    identity lookups, ADF to text).
 
