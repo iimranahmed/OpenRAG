@@ -79,6 +79,9 @@ class ProjectPermissions:
     scheme_id: str | None = None  # issue security scheme
     levels: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # level id -> holders
     unresolved: str | None = None  # set when the project's browse grants can't be resolved
+    # Project-level accounts (user grants, level users, lead) -> email; None when hidden
+    # or deactivated. In the fingerprint: deactivating someone changes no issue.
+    accounts: dict[str, str | None] = field(default_factory=dict)
 
     def context(self, identity: IdentityResolver, logged_in_group: str | None) -> HolderContext:
         return HolderContext(
@@ -113,6 +116,7 @@ class ProjectPermissions:
             "unresolved_roles": dict(sorted(self.unresolved_roles.items())),
             "levels": {lid: holders(hs) for lid, hs in sorted(self.levels.items())},
             "unresolved": self.unresolved,  # e.g. the sync account joins a level's group
+            "accounts": dict(sorted(self.accounts.items())),
         }
 
 
@@ -184,6 +188,7 @@ async def load_project(
     for holders in perms.levels.values():
         accounts += _account_ids(holders)
     await identity.resolve_emails(accounts)
+    perms.accounts = {a: identity.email(a) for a in accounts}
 
     for role_id, actors in actors_by_role.items():
         terms = set()

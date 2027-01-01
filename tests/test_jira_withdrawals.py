@@ -334,3 +334,49 @@ async def test_adding_the_account_to_the_level_brings_the_project_back() -> None
     assert result.skipped == []
     assert await index.finds("alice@acme.test")  # not updated, yet indexed again
     assert not await index.finds("bob@acme.test")
+
+
+# --- finding 5: deactivated Jira accounts --------------------------------------------
+
+
+@pytest.mark.parametrize("grant", ["role actor", "user grant", "project lead", "reporter"])
+async def test_a_deactivated_account_gets_no_access(grant: str) -> None:
+    """probe1 p4: a deactivated account keeps no access through any individual grant."""
+    site = FakeJira()
+    team(site)
+    site.users["alice"].active = False
+    holders = {
+        "role actor": role("10"),
+        "user grant": user("alice"),
+        "project lead": holder("projectLead"),
+        "reporter": holder("reporter"),
+    }
+    site.add_project(
+        "PAY",
+        holders[grant],
+        user("bob"),
+        roles={"10": ("Devs", [user_actor("alice")])},
+        lead="alice",
+    )
+    site.add_issue("PAY", "Payroll", SECRET, reporter="alice")
+    index = Index()
+    await index.sync(connector(site))
+    assert await index.finds("bob@acme.test")
+    assert not await index.finds("alice@acme.test")
+
+
+async def test_deactivating_an_account_forces_a_full_reindex() -> None:
+    """Deactivation does not update the issues, so the fingerprint must see it."""
+    site = FakeJira()
+    team(site)
+    site.add_project("PAY", user("alice"), user("bob"))
+    site.add_issue("PAY", "Payroll", SECRET)
+    site.add_issue("PAY", "Later", "moves the cursor")
+    index = Index()
+    await index.sync(connector(site))
+    site.users["alice"].active = False
+    site.requests.clear()
+    await index.sync(connector(site))
+    assert "updated >=" not in site.calls("/rest/api/3/search/jql")[0].url.params["jql"]
+    assert not await index.finds("alice@acme.test")
+    assert await index.finds("bob@acme.test")

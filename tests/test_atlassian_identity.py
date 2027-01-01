@@ -39,6 +39,20 @@ async def test_unknown_account_counts_as_hidden() -> None:
         assert ids.hidden_count == 1
 
 
+async def test_deactivated_accounts_have_no_email_and_are_not_counted_hidden() -> None:
+    """Security review 5: Jira gives a deactivated account nothing; neither do we."""
+    site = FakeJira()
+    site.add_user("gone", "gone@acme.test").active = False
+    site.add_user("left", "left@acme.test")
+    async with _client(site) as c:
+        ids = IdentityResolver(c)
+        await ids.resolve_emails(["gone"])
+        ids.remember({"accountId": "left", "emailAddress": "left@acme.test", "active": False})
+        assert ids.email("gone") is None
+        assert ids.email("left") is None
+        assert ids.hidden_count == 0
+
+
 async def test_group_members_paged_active_only_and_cached() -> None:
     site = FakeJira()
     site.add_user("a", "a@acme.test")
