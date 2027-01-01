@@ -415,7 +415,10 @@ class _Run:
                 separate.append(withdrawal(self.name, cid))
                 continue
             if narrowed == access:
+                # Folded into the issue: an earlier separate copy may be wider than the
+                # issue now is (it was narrowed, or the comment's role changed).
                 shared.append(c)
+                separate.append(withdrawal(self.name, cid))
             elif not narrowed:
                 separate.append(withdrawal(self.name, cid))
             else:
@@ -426,8 +429,7 @@ class _Run:
             doc = issue_document(self.name, self.options.url, issue, shared, to_acl(access, lig))
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             self._skip(key, type(exc).__name__, "unreadable")
-            yield withdrawal(self.name, issue_doc_id)
-            return
+            doc = withdrawal(self.name, issue_doc_id)
         yield doc
         for d in separate:
             yield d
