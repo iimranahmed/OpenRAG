@@ -20,7 +20,13 @@ from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
 from openrag.core.config import OpenRAGConfig, load_config
-from openrag.core.interfaces import LLM, SyncInProgress, SyncState, SyncStateStore
+from openrag.core.interfaces import (
+    LLM,
+    SyncInProgress,
+    SyncInterrupted,
+    SyncState,
+    SyncStateStore,
+)
 from openrag.core.models import Answer, Chunk, Principal, ScoredChunk
 from openrag.generation.answerer import Answerer
 from openrag.generation.errors import (
@@ -33,7 +39,7 @@ from openrag.generation.errors import (
 from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
-from openrag.worker.pipeline import SyncResult, ingest
+from openrag.worker.pipeline import SyncResult, ingest, source_settings
 
 
 class SearchRequest(BaseModel):
@@ -165,28 +171,32 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         store = states(request)
         try:
             connector = build_connector(source)
-            async with store.lock(name):
+            settings = source_settings(source)
+            async with store.lock(name) as lease:
                 previous = None if full else await store.get(name)
-                since = previous.cursor if previous else None
+                # A cursor is only valid for the settings it was made with: after a change
+                # to path, include, access or OpenRAG's indexing, sync everything again.
+                since = previous.cursor if previous and previous.settings == settings else None
                 result = await ingest(connector, TextChunker(), request.app.state.writers, since)
                 # Saved only after a successful sync: a failure keeps the previous position.
-                await store.save(
+                await lease.save(
                     SyncState(
                         source=name,
                         cursor=result.cursor,
                         documents=result.documents,
                         chunks=result.chunks,
-                        skipped=getattr(
-                            result, "skipped_count", 0
-                        ),  # SyncResult.skipped_count: #29
+                        skipped=result.skipped_count,
+                        settings=settings,
                     )
                 )
         except NotImplementedError as exc:
             raise HTTPException(501, str(exc)) from exc
         except SourceUnavailable as exc:  # spec 004: say what to fix; state stays as it was
             raise HTTPException(409, str(exc)) from None
-        except SyncInProgress as exc:
-            raise HTTPException(409, f"A sync of source '{name}' is already in progress") from exc
+        except SyncInProgress as exc:  # 423, not 409: callers can tell it from the above
+            raise HTTPException(423, f"A sync of source '{name}' is already in progress") from exc
+        except SyncInterrupted as exc:
+            raise HTTPException(503, str(exc)) from None
         return result
 
     @app.get("/v1/documents/{document_id:path}", response_model=DocumentResponse)

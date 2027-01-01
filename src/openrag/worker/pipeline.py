@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from openrag.core.config import SourceConfig
 from openrag.core.interfaces import Chunker, ChunkStore, Connector
 from openrag.core.models import SkippedFile
 
@@ -14,6 +17,29 @@ log = logging.getLogger(__name__)
 # The sync result lists at most this many skipped files; skipped_count is always the total
 # (spec 002 FR-006). The log has one line per skipped file.
 MAX_REPORTED_SKIPS = 50
+
+# Raise this whenever a change means documents already indexed would now be indexed
+# differently (new parser, chunking change, a file type no longer skipped, ...). Every
+# source's stored cursor is then ignored once, so its next sync is a full one.
+INDEXING_VERSION = 1
+
+
+def source_settings(source: SourceConfig) -> str:
+    """Fingerprint of what a source's cursor depends on (review of #36, item 1).
+
+    Covers the source's type, options and access settings plus :data:`INDEXING_VERSION`,
+    so changing ``path`` or ``include``, or upgrading OpenRAG's indexing, makes the next
+    sync a full one. Credentials (``auth``) and schedules (``sync``) are left out: they
+    don't change what gets indexed.
+    """
+    material = {
+        "indexing_version": INDEXING_VERSION,
+        "type": str(source.type),
+        "options": source.options,
+        "access": source.access.fingerprint() if source.access else None,
+    }
+    text = json.dumps(material, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 @dataclass

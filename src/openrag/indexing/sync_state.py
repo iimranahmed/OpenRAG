@@ -11,6 +11,16 @@ from datetime import UTC, datetime
 from openrag.core.interfaces import SyncInProgress, SyncState
 
 
+class _Lease:
+    def __init__(self, states: InMemorySyncState) -> None:
+        self._states = states
+
+    async def save(self, state: SyncState) -> SyncState:
+        saved = replace(state, synced_at=datetime.now(UTC))
+        self._states._states[state.source] = saved
+        return saved
+
+
 class InMemorySyncState:
     def __init__(self) -> None:
         self._states: dict[str, SyncState] = {}
@@ -22,15 +32,10 @@ class InMemorySyncState:
     async def all(self) -> dict[str, SyncState]:
         return dict(self._states)
 
-    async def save(self, state: SyncState) -> SyncState:
-        saved = replace(state, synced_at=datetime.now(UTC))
-        self._states[state.source] = saved
-        return saved
-
     @asynccontextmanager
-    async def lock(self, source: str) -> AsyncIterator[None]:
+    async def lock(self, source: str) -> AsyncIterator[_Lease]:
         lock = self._locks.setdefault(source, asyncio.Lock())
         if lock.locked():  # refuse rather than queue (spec assumption)
             raise SyncInProgress(source)
         async with lock:
-            yield
+            yield _Lease(self)
