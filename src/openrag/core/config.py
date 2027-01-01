@@ -141,6 +141,11 @@ class JiraOptions(BaseModel):
     @classmethod
     def _site_url(cls, url: str) -> str:
         parts = urlsplit(url.strip())
+        if "@" in parts.netloc:  # user:token@host: would be published in every URL
+            raise ValueError(
+                "must not contain a user name or password; put the account in auth.email "
+                "and the token in the variable auth.secret_ref names"
+            )
         if (
             parts.scheme != "https"
             or not parts.hostname

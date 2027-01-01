@@ -265,6 +265,24 @@ def test_jira_settings_errors_name_the_source(
         _jira(options=options, auth=auth)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://bot%40acme.test:s3cr3t-token@acme.atlassian.net",
+        "https://s3cr3t-token@acme.atlassian.net",
+        "https://:s3cr3t-token@acme.atlassian.net",
+    ],
+)
+def test_jira_url_with_credentials_is_refused_without_echoing_them(url: str) -> None:
+    """Security review 7: credentials in the URL would be published in every document
+    URL and error. Refuse them, and never repeat them in the error."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="must not contain a user name or password") as exc:
+        _jira(options={**JIRA_OPTIONS, "url": url})
+    assert "s3cr3t" not in str(exc.value)
+
+
 def test_jira_sources_still_refuse_access_settings() -> None:
     from pydantic import ValidationError
 
