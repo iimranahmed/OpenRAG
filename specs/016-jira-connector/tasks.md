@@ -140,13 +140,13 @@ restricted comments are not indexed in US1).
 
 ### Tests (write first)
 
-- [ ] T039 [P] [US4] Error tests in `tests/test_jira_connector.py` and `tests/test_api.py`: each row of `contracts/sync.md` Whole-source errors (token variable unset per `data-model.md` JiraAuth.secret_ref, unreachable, 401/403 naming JiraAuth.email, missing ADMINISTER, unknown/unbrowsable project, team-managed project) → `SourceUnavailable` / 409 with the documented detail, zero documents written, cursor unchanged; CLI exit status 1 (`tests/test_cli.py`)
-- [ ] T040 [P] [US4] Secret-hygiene test in `tests/test_jira_connector.py`: with a known token value, no log record, exception text, sync result or document contains it
+- [X] T039 [P] [US4] Error tests in `tests/test_jira_connector.py` and `tests/test_api.py`: each row of `contracts/sync.md` Whole-source errors (token variable unset per `data-model.md` JiraAuth.secret_ref, unreachable, 401/403 naming JiraAuth.email, missing ADMINISTER, unknown/unbrowsable project, team-managed project) → `SourceUnavailable` / 409 with the documented detail, zero documents written, cursor unchanged; CLI exit status 1 (`tests/test_cli.py`)
+- [X] T040 [P] [US4] Secret-hygiene test in `tests/test_jira_connector.py`: with a known token value, no log record, exception text, sync result or document contains it
 
 ### Implementation
 
-- [ ] T041 [US4] Implement start-of-sync checks (`/myself`, `/mypermissions` per project, `/project/{key}` style) and error messages in `src/openrag/connectors/jira/__init__.py` per research R1, R8 and `contracts/sync.md`
-- [ ] T042 [US4] Map the client's retries-exhausted error to `SourceUnavailable` with the documented detail in `src/openrag/connectors/jira/__init__.py`
+- [X] T041 [US4] Implement start-of-sync checks (`/myself`, `/mypermissions` per project, `/project/{key}` style) and error messages in `src/openrag/connectors/jira/__init__.py` per research R1, R8 and `contracts/sync.md`
+- [X] T042 [US4] Map the client's retries-exhausted error to `SourceUnavailable` with the documented detail in `src/openrag/connectors/jira/__init__.py`
 
 **Checkpoint**: all four stories complete.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 from fake_jira import T0, TOKEN, URL, FakeJira, group, user, user_actor
 from jira_helpers import connector, sync, visible
 
+from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.jira import Cursor
 from openrag.core.models import SourceType
 
@@ -333,3 +335,122 @@ async def test_failed_sync_keeps_the_stored_cursor_and_redoes_the_range(
         )
         chunk_ids = [h["chunk"]["id"] for h in r.json()]
         assert chunk_ids and len(chunk_ids) == len(set(chunk_ids))  # one copy after re-indexing
+
+
+# --- US4: whole-source errors and secret hygiene (T039-T042) ----------------------
+
+
+async def _fails(site: FakeJira, **options: object) -> SourceUnavailable:
+    conn = connector(site, **options)
+    written = []
+    with pytest.raises(SourceUnavailable) as exc:
+        async for doc in conn.fetch():
+            written.append(doc)
+    assert written == []  # detected before anything is written
+    assert conn.cursor() is None
+    assert exc.value.source == "jira" and exc.value.path == URL
+    return exc.value
+
+
+async def test_missing_token_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JIRA_TOKEN")
+    err = await _fails(payments_site())
+    assert err.reason == "environment variable JIRA_TOKEN is not set (the Jira API token)"
+
+
+async def test_wrong_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JIRA_TOKEN", "wrong")
+    err = await _fails(payments_site())
+    assert err.reason == (
+        "rejected the credentials for bot@acme.test: check auth.email and the API token"
+    )
+
+
+async def test_unreachable_site() -> None:
+    site = payments_site()
+    site.fail("/rest/api/3/myself", *[httpx.Response(502) for _ in range(5)])
+    assert (await _fails(site)).reason == "is not reachable: HTTP 502"
+
+
+async def test_network_failure() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    site = payments_site()
+    site.transport = lambda: httpx.MockTransport(refuse)  # type: ignore[method-assign]
+    assert (await _fails(site)).reason == "is not reachable: ConnectError"
+
+
+async def test_account_without_administer_jira() -> None:
+    site = payments_site()
+    site.admin = False
+    err = await _fails(site)
+    assert 'needs the "Administer Jira" global permission' in err.reason
+
+
+@pytest.mark.parametrize("browse", [set(), None])
+async def test_unknown_or_unbrowsable_project(browse: set[str] | None) -> None:
+    site = payments_site()
+    site.browse = browse
+    projects = ["PAY"] if browse is not None else ["PAY", "NOPE"]
+    err = await _fails(site, projects=projects)
+    key = "PAY" if browse is not None else "NOPE"
+    assert err.reason == f"project {key} does not exist or the account cannot browse it"
+
+
+async def test_team_managed_project() -> None:
+    site = payments_site()
+    site.projects["PAY"].style = "next-gen"
+    err = await _fails(site)
+    assert (
+        err.reason == "project PAY is team-managed; only company-managed projects are supported yet"
+    )
+
+
+def test_errors_become_409_with_the_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from jira_helpers import jira_source, no_sleep
+
+    from openrag.api.app import create_app
+    from openrag.connectors.jira import JiraConnector
+    from openrag.core.config import OpenRAGConfig
+
+    site = payments_site()
+    site.projects["PAY"].style = "next-gen"
+    monkeypatch.setattr(JiraConnector, "transport", site.transport())
+    monkeypatch.setattr(JiraConnector, "sleep", staticmethod(no_sleep))
+    with TestClient(create_app(OpenRAGConfig(sources=[jira_source()]))) as c:
+        r = c.post("/v1/sources/jira/sync")
+        assert r.status_code == 409
+        assert r.json()["detail"] == (
+            f"Source 'jira': {URL} project PAY is team-managed; "
+            "only company-managed projects are supported yet"
+        )
+        assert c.get("/v1/sources").json()[0]["cursor"] is None
+
+
+async def test_the_token_never_leaks(caplog: pytest.LogCaptureFixture) -> None:
+    import base64
+
+    caplog.set_level(logging.DEBUG)
+    site = payments_site()
+    site.add_user("ghost", None)
+    site.projects["OPS"] = site.add_project("OPS", group("payments"), holder_unresolvable())
+    issue = site.add_issue("PAY", "Leak check", reporter="ghost")
+    site.add_comment(issue, "alice", "hello")
+    texts: list[str] = []
+    conn = connector(site, projects=["PAY", "OPS"])
+    docs = await sync(conn)
+    texts += [d.model_dump_json() for d in docs.values()]
+    texts += [s.model_dump_json() for s in conn.skipped()]
+    texts.append(str(conn.cursor()))
+    site.fail("/rest/api/3/search/jql", *[httpx.Response(500) for _ in range(5)])
+    with pytest.raises(SourceUnavailable) as exc:
+        await sync(connector(site))
+    texts += [str(exc.value), repr(exc.value), caplog.text]
+    encoded = base64.b64encode(f"bot@acme.test:{TOKEN}".encode()).decode()
+    assert not any(TOKEN in t or encoded in t for t in texts)
+
+
+def holder_unresolvable() -> dict[str, str]:
+    return {"type": "applicationRole", "parameter": "jira-servicedesk"}
