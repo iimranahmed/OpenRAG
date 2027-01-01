@@ -1,11 +1,13 @@
+import json
 from pathlib import Path
 
+import httpx
 import pytest
 from conftest import hash_config
 from fastapi.testclient import TestClient
 
 from openrag.api.app import create_app
-from openrag.core.config import AccessConfig, SourceConfig
+from openrag.core.config import AccessConfig, LLMConfig, SourceConfig
 from openrag.core.models import SourceType
 
 
@@ -271,7 +273,8 @@ def test_app_without_credentials_still_serves_search_and_sync(
         options={"path": str(docs_dir)},
         access=AccessConfig(public=True),
     )
-    with TestClient(create_app(hash_config(sources=[src]))) as c:  # default: Anthropic
+    anthropic = LLMConfig(provider="anthropic")
+    with TestClient(create_app(hash_config(sources=[src], llm=anthropic))) as c:
         assert c.get("/v1/health").status_code == 200
         assert c.post("/v1/sources/docs/sync").status_code == 200
         assert c.post("/v1/search", json={"query": "retry policy"}).json()
@@ -318,7 +321,8 @@ def test_query_without_the_anthropic_sdk_is_503(
         options={"path": str(docs_dir)},
         access=AccessConfig(public=True),
     )
-    with TestClient(create_app(hash_config(sources=[src]))) as c:
+    anthropic = LLMConfig(provider="anthropic")
+    with TestClient(create_app(hash_config(sources=[src], llm=anthropic))) as c:
         c.post("/v1/sources/docs/sync")
         r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
     assert r.status_code == 503 and "openrag[anthropic]" in r.json()["detail"]
@@ -755,3 +759,41 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+# --- Spec 014 US1 (#32): the default model settings answer through the local server
+
+
+def test_query_with_default_llm_settings_goes_to_the_local_server(docs_dir: Path) -> None:
+    from openrag.core.config import LLMConfig
+    from openrag.generation.llm_openai import OpenAICompatibleLLM
+
+    seen: list[httpx.Request] = []
+
+    def ollama(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": "Exponential backoff [1]."}, "finish_reason": "stop"}
+                ]
+            },
+        )
+
+    llm = OpenAICompatibleLLM(LLMConfig(), transport=httpx.MockTransport(ollama))
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(docs_dir)},
+        access=AccessConfig(public=True),
+    )
+    with TestClient(create_app(hash_config(sources=[src]), llm=llm)) as c:
+        c.post("/v1/sources/docs/sync")
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == 200
+    assert r.json()["citations"][0]["document_id"] == "docs:payments.md"
+    [request] = seen
+    assert str(request.url) == "http://localhost:11434/v1/chat/completions"
+    assert "authorization" not in request.headers
+    assert json.loads(request.content)["model"] == "llama3.1:8b"

@@ -182,10 +182,11 @@ def test_llm_settings_defaults_and_limits() -> None:
 
     llm = OpenRAGConfig().llm
     assert isinstance(llm, LLMConfig)
-    assert (llm.provider, llm.model) == ("anthropic", "claude-sonnet-5-5")
-    assert (llm.max_tokens, llm.timeout_seconds, llm.max_retries) == (4096, 30, 1)
+    # Spec 014: a local model server (Ollama) by default, keyless.
+    assert (llm.provider, llm.model) == ("openai", "llama3.1:8b")
+    assert (llm.max_tokens, llm.timeout_seconds, llm.max_retries) == (4096, 300, 1)
     assert (llm.effort, llm.fallbacks) == ("medium", True)
-    assert (llm.base_url, llm.api_key_env) == ("https://api.openai.com/v1", "OPENAI_API_KEY")
+    assert (llm.base_url, llm.api_key_env) == ("http://localhost:11434/v1", "")
     for bad in ({"effort": "extreme"}, {"provider": "cohere"}, {"max_tokens": 0}):
         with pytest.raises(ValidationError):
             LLMConfig(**{"provider": "anthropic", "model": "m", **bad})  # type: ignore[arg-type]
@@ -195,3 +196,91 @@ def test_llm_settings_defaults_and_limits() -> None:
     for bad_gen in ({"max_passages": 0}, {"max_context_chars": 999}):
         with pytest.raises(ValidationError):
             GenerationConfig(**bad_gen)  # type: ignore[arg-type]
+
+
+# --- Spec 014 US1 (#32): local-first defaults
+
+LOCAL = "http://localhost:11434/v1"
+EXAMPLE = Path(__file__).resolve().parents[1] / "openrag.yaml.example"
+
+
+def test_embedding_defaults_are_the_local_model() -> None:
+    from openrag.core.config import OpenRAGConfig
+
+    emb = OpenRAGConfig().embeddings
+    assert (emb.provider, emb.model, emb.dimensions) == ("openai", "nomic-embed-text", 768)
+    assert (emb.base_url, emb.api_key_env) == (LOCAL, "")
+    assert emb.send_dimensions is False
+    assert emb.timeout_seconds == 120
+
+
+def test_defaults_follow_the_provider_written_in_the_file() -> None:
+    from openrag.core.config import EmbeddingConfig, LLMConfig
+
+    assert LLMConfig(provider="anthropic").model == "claude-sonnet-5-5"
+    assert LLMConfig(provider="openai").model == "llama3.1:8b"
+    hashed = EmbeddingConfig(provider="hash")
+    assert (hashed.model, hashed.dimensions) == ("hash", 256)
+    # Explicit values always win (FR-005).
+    assert LLMConfig(provider="anthropic", model="claude-opus-5-6").model == "claude-opus-5-6"
+    assert EmbeddingConfig(provider="hash", dimensions=64).dimensions == 64
+    hosted = EmbeddingConfig(
+        provider="openai",
+        model="text-embedding-3-small",
+        dimensions=1536,
+        base_url="https://api.openai.com/v1",
+        api_key_env="OPENAI_API_KEY",
+        send_dimensions=True,
+    )
+    assert (hosted.base_url, hosted.api_key_env, hosted.send_dimensions) == (
+        "https://api.openai.com/v1",
+        "OPENAI_API_KEY",
+        True,
+    )
+
+
+def test_empty_base_url_means_the_local_default() -> None:
+    from openrag.core.config import EmbeddingConfig, LLMConfig
+
+    assert LLMConfig(base_url="").base_url == LOCAL
+    assert EmbeddingConfig(base_url="").base_url == LOCAL
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "openrag.yaml"
+    path.write_text(text)
+    return path
+
+
+def test_unset_ollama_base_url_falls_back_and_set_one_is_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    cfg_file = _write(
+        tmp_path,
+        "llm: {base_url: '${OLLAMA_BASE_URL}'}\nembeddings: {base_url: '${OLLAMA_BASE_URL}'}\n",
+    )
+    cfg = load_config(cfg_file)
+    assert (cfg.llm.base_url, cfg.embeddings.base_url) == (LOCAL, LOCAL)
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1")
+    cfg = load_config(cfg_file)
+    assert cfg.llm.base_url == cfg.embeddings.base_url == "http://host.docker.internal:11434/v1"
+
+
+@pytest.mark.parametrize("ollama_url", [None, "http://host.docker.internal:11434/v1"])
+def test_example_file_resolves_to_the_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ollama_url: str | None
+) -> None:
+    from openrag.core.config import OpenRAGConfig
+
+    monkeypatch.chdir(tmp_path)  # no .env here
+    if ollama_url is None:
+        monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("OLLAMA_BASE_URL", ollama_url)
+    cfg, default = load_config(EXAMPLE), OpenRAGConfig()
+    expected_url = ollama_url or LOCAL
+    for got, want in ((cfg.llm, default.llm), (cfg.embeddings, default.embeddings)):
+        assert got.model_dump(exclude={"base_url"}) == want.model_dump(exclude={"base_url"})
+        assert got.base_url == expected_url

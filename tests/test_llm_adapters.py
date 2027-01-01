@@ -132,8 +132,13 @@ def openai_llm(
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     else:
         monkeypatch.setenv("OPENAI_API_KEY", key)
+    # A hosted-style server with a key: the key variable is named explicitly (spec 014).
     cfg = LLMConfig(
-        provider="openai", model="llama3.1", base_url="http://llm.local/v1", temperature=0.2
+        provider="openai",
+        model="llama3.1",
+        base_url="http://llm.local/v1",
+        api_key_env="OPENAI_API_KEY",
+        temperature=0.2,
     )
     return OpenAICompatibleLLM(cfg, transport=httpx.MockTransport(handler))
 

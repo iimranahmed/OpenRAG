@@ -18,6 +18,8 @@ class OpenAICompatibleEmbedder:
         client: httpx.AsyncClient | None = None,
         send_dimensions: bool = True,
         provider: str = "openai",
+        timeout_seconds: float = 60.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.model = model
         self.identity = f"{provider}/{model}"
@@ -26,7 +28,10 @@ class OpenAICompatibleEmbedder:
         self.send_dimensions = send_dimensions
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = client or httpx.AsyncClient(
-            base_url=base_url.rstrip("/"), headers=headers, timeout=60.0
+            base_url=base_url.rstrip("/"),
+            headers=headers,
+            timeout=timeout_seconds,
+            transport=transport,
         )
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:

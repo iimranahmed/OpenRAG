@@ -67,3 +67,30 @@ def test_build_embedder_passes_the_provider() -> None:
         EmbeddingConfig(provider="openai", model="text-embedding-3-small", dimensions=1536)
     )
     assert emb.identity == "openai/text-embedding-3-small"
+
+
+# --- Spec 014 US1 (#32): the default embedder is the local model server
+
+
+async def test_default_embedder_calls_the_local_server_keyless() -> None:
+    from openrag.core.config import EmbeddingConfig
+    from openrag.indexing.factory import build_embedder
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        n = len(json.loads(request.content)["input"])
+        return httpx.Response(
+            200, json={"data": [{"index": i, "embedding": [0.5] * 768} for i in range(n)]}
+        )
+
+    emb = build_embedder(EmbeddingConfig(), transport=httpx.MockTransport(handler))
+    assert emb.identity == "openai/nomic-embed-text"
+    assert len((await emb.embed(["hello"]))[0]) == 768
+    [request] = seen
+    assert str(request.url) == "http://localhost:11434/v1/embeddings"
+    assert "dimensions" not in json.loads(request.content)
+    assert "authorization" not in request.headers
+    assert request.extensions["timeout"]["read"] == 120
+    await emb.close()  # type: ignore[attr-defined]
