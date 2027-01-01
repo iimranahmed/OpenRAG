@@ -77,6 +77,7 @@ class Issue:
     security: str | None = None  # level id
     comments: list[Comment] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)  # other fields, as Jira returns them
+    omit: set[str] = field(default_factory=set)  # fields Jira leaves out of the response
 
 
 @dataclass
@@ -329,7 +330,11 @@ class FakeJira:
         return {
             "id": issue.id,
             "key": issue.key,
-            "fields": {k: v for k, v in all_fields.items() if "*all" in wanted or k in wanted},
+            "fields": {
+                k: v
+                for k, v in all_fields.items()
+                if ("*all" in wanted or k in wanted) and k not in issue.omit
+            },
         }
 
     def _comment_json(self, c: Comment) -> dict[str, Any]:

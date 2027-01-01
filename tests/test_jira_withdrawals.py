@@ -380,3 +380,48 @@ async def test_deactivating_an_account_forces_a_full_reindex() -> None:
     assert "updated >=" not in site.calls("/rest/api/3/search/jql")[0].url.params["jql"]
     assert not await index.finds("alice@acme.test")
     assert await index.finds("bob@acme.test")
+
+
+# --- finding 6: a missing or malformed security field ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "field",
+    [None, "L1", {"name": "no id"}, ["L1"]],
+    ids=["absent", "a string", "no id", "a list"],
+)
+async def test_unreadable_security_field_fails_closed(field: object) -> None:
+    """With a security scheme, an issue whose security field is missing or not
+    understood is skipped and withdrawn, not indexed with the project's access."""
+    site, issue = level_site(group("secteam"), user("bot"))
+    index = Index()
+    await index.sync(connector(site))
+    assert await index.finds("bob@acme.test")
+    if field is None:
+        issue.omit.add("security")  # type: ignore[attr-defined]
+    else:
+        issue.extra["security"] = field  # type: ignore[attr-defined]
+    later(issue)
+    result = await index.sync(connector(site))
+    assert [(s.path, s.reason) for s in result.skipped] == [("PAY-1", "permission_unresolved")]
+    assert not await index.finds("bob@acme.test")
+
+
+async def test_malformed_security_field_fails_closed_without_a_scheme() -> None:
+    site = FakeJira()
+    team(site)
+    site.add_project("PAY", group("everyone"))
+    site.add_issue("PAY", "Gateway", SECRET).extra["security"] = "L1"
+    result = await Index().sync(connector(site))
+    assert [(s.path, s.reason) for s in result.skipped] == [("PAY-1", "permission_unresolved")]
+
+
+async def test_no_security_field_is_fine_without_a_scheme() -> None:
+    site = FakeJira()
+    team(site)
+    site.add_project("PAY", group("everyone"))
+    site.add_issue("PAY", "Gateway", SECRET).omit.add("security")
+    index = Index()
+    result = await index.sync(connector(site))
+    assert result.skipped == []
+    assert await index.finds("bob@acme.test")

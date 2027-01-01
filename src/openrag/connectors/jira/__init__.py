@@ -359,14 +359,20 @@ class _Run:
         await self.identity.resolve_emails(accounts)
         ctx = perms.context(self.identity, self.options.logged_in_group)
         access = resolve_all(perms.browse, ctx, fields)
-        level = fields.get("security")
-        if isinstance(level, dict) and level.get("id") is not None:
-            holders = perms.levels.get(str(level["id"]))
-            if holders is None:
-                raise Unresolved(f"security level {level.get('name') or level['id']}")
-            self._note_group_ids(holders)
-            access = await intersect(access, resolve_all(holders, ctx, fields), self.members)
-        return access
+        if "security" not in fields:
+            if perms.scheme_id is not None:  # can't tell whether a level narrows it
+                raise Unresolved("security field missing")
+            return access
+        level = fields["security"]
+        if level is None:
+            return access
+        if not isinstance(level, dict) or level.get("id") is None:
+            raise Unresolved(f"security field not understood ({type(level).__name__})")
+        holders = perms.levels.get(str(level["id"]))
+        if holders is None:
+            raise Unresolved(f"security level {level.get('name') or level['id']}")
+        self._note_group_ids(holders)
+        return await intersect(access, resolve_all(holders, ctx, fields), self.members)
 
     def _visibility(self, perms: ProjectPermissions, visibility: dict[str, Any]) -> AccessSet:
         kind, value = visibility.get("type"), visibility.get("value")
