@@ -135,7 +135,7 @@ description: "Tasks for 014 local-first models"
 ## Phase 7: Polish & cross-cutting
 
 - [X] T039 Run `make test lint typecheck` and `make test-integration` three times in a row; confirm no leftover tables and that the port-11434 guard never fired
-- [ ] T040 Manual validation per quickstart.md on a machine with Ollama (default stack, first-run errors, Claude opt-in, upgrade); record timings and results in the PR description — **open**: needs the user's Ollama (and `nomic-embed-text` pulled); not run by the agent
+- [X] T040 Manual validation per quickstart.md on a machine with Ollama (default stack, first-run errors, Claude opt-in, upgrade); results recorded in the PR description (2027-01-01, Ollama 0.40.26 on a CPU-only Intel Mac)
 - [X] T041 Update specs/003-answer-generation/contracts/query-api.md to point at contracts/errors-api.md for the changed 502→503 row
 
 ---
