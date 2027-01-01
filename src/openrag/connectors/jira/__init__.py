@@ -48,7 +48,12 @@ from openrag.connectors.jira.documents import (
     project_documents,
     withdrawal,
 )
-from openrag.connectors.jira.permissions import ProjectPermissions, fingerprint, load_project
+from openrag.connectors.jira.permissions import (
+    ProjectPermissions,
+    SyncAccount,
+    fingerprint,
+    load_project,
+)
 from openrag.connectors.registry import register
 from openrag.core.config import JiraAuth, JiraOptions, SourceConfig
 from openrag.core.models import Document, SkippedFile, SourceType
@@ -209,7 +214,7 @@ class _Run:
 
     async def start(self) -> None:
         try:
-            me = await self.client.get_json(f"{API}/myself")
+            me = await self.client.get_json(f"{API}/myself", {"expand": "groups"})
         except HTTPStatusError as exc:
             if exc.status in (401, 403):
                 raise self.conn._unavailable(
@@ -218,6 +223,12 @@ class _Run:
                 ) from None
             raise
         self.time_zone = me.get("timeZone") if isinstance(me, dict) else None
+        groups = ((me.get("groups") or {}).get("items") or []) if isinstance(me, dict) else []
+        account = SyncAccount(
+            account_id=str(me.get("accountId")) if isinstance(me, dict) else "",
+            email=self.conn.auth.email,
+            groups=frozenset(g["name"] for g in groups if isinstance(g.get("name"), str)),
+        )
         admin = await self.client.get_json(f"{API}/mypermissions", {"permissions": "ADMINISTER"})
         if not admin["permissions"]["ADMINISTER"]["havePermission"]:
             raise self.conn._unavailable(
@@ -247,7 +258,7 @@ class _Run:
                     "supported yet"
                 )
             perms = await load_project(
-                self.client, self.identity, key, project, self.options.logged_in_group
+                self.client, self.identity, key, project, self.options.logged_in_group, account
             )
             self.projects[key] = perms
             self._note_group_ids(perms.browse)

@@ -28,6 +28,45 @@ from openrag.connectors.jira.access import (
 API = "/rest/api/3"
 
 
+@dataclass(frozen=True)
+class SyncAccount:
+    """The account the connector signs in as; Jira shows it only what it may see."""
+
+    account_id: str
+    email: str
+    groups: frozenset[str]
+
+
+def _includes(
+    holder: dict[str, Any],
+    me: SyncAccount,
+    lead: str | None,
+    actors: dict[str, list[dict[str, Any]]],
+) -> bool:
+    """Whether a level holder is sure to include the sync account on every issue.
+    Per-issue holders (reporter, assignee, fields) are not: on other issues Jira hides
+    the issue from the connector, which could then never re-index or withdraw it."""
+    kind, parameter = holder.get("type"), holder.get("parameter") or holder.get("value")
+    if kind in ("anyone", "applicationRole"):
+        return True  # the sync account is a logged-in user of the site
+    if kind == "group":
+        details = holder.get("group")
+        name = details.get("name") if isinstance(details, dict) else holder.get("parameter")
+        return name in me.groups
+    if kind == "user":
+        return parameter == me.account_id
+    if kind == "projectLead":
+        return lead == me.account_id
+    if kind == "projectRole":
+        for actor in actors.get(str(parameter), []):
+            user, group = actor.get("actorUser"), actor.get("actorGroup")
+            if isinstance(user, dict) and user.get("accountId") == me.account_id:
+                return True
+            if isinstance(group, dict) and group.get("name") in me.groups:
+                return True
+    return False
+
+
 @dataclass
 class ProjectPermissions:
     key: str
@@ -73,6 +112,7 @@ class ProjectPermissions:
             "role_names": dict(sorted(self.role_names.items())),
             "unresolved_roles": dict(sorted(self.unresolved_roles.items())),
             "levels": {lid: holders(hs) for lid, hs in sorted(self.levels.items())},
+            "unresolved": self.unresolved,  # e.g. the sync account joins a level's group
         }
 
 
@@ -90,6 +130,7 @@ async def load_project(
     key: str,
     project: dict[str, Any],
     logged_in_group: str | None,
+    me: SyncAccount,
 ) -> ProjectPermissions:
     lead = (project.get("lead") or {}).get("accountId")
     scheme = await client.get_json(f"{API}/project/{key}/permissionscheme")
@@ -117,6 +158,7 @@ async def load_project(
         if exc.status != 404:
             raise
         security = None  # no issue security scheme
+    hiding: list[str] = []  # levels that hide their issues from the sync account
     if security:
         perms.scheme_id = str(security["id"])
         for level in security.get("levels") or []:
@@ -129,6 +171,8 @@ async def load_project(
                 )
                 if isinstance(m, dict) and isinstance(m.get("holder"), dict)
             ]
+            if not any(_includes(h, me, lead, actors_by_role) for h in perms.levels[level_id]):
+                hiding.append(str(level.get("name") or level_id))
 
     accounts = [*_account_ids(browse), *(lead and [lead] or [])]
     for actors in actors_by_role.values():
@@ -162,6 +206,13 @@ async def load_project(
         resolve_all(browse, perms.context(identity, logged_in_group), None)
     except Unresolved as exc:
         perms.unresolved = str(exc)
+    if hiding and not perms.unresolved:
+        # Its issues vanish from the connector's search: they could keep an old, wider
+        # copy forever. Fail closed for the whole project until the account is added.
+        perms.unresolved = (
+            f"security level {', '.join(hiding)} does not include the sync account "
+            f"{me.email}; add the account to every level of the project's scheme"
+        )
     return perms
 
 

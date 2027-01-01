@@ -235,7 +235,9 @@ def secured_site(*level_holders: dict[str, Any]) -> tuple[FakeJira, Any]:
         "PAY",
         group("payments"),
         roles={"10001": ("Developers", [user_actor("alice")])},
-        levels={"20001": ("Incident", list(level_holders))},
+        # The sync account must be in every level, or Jira hides the level's issues
+        # from it and the project fails closed (security review, finding 2).
+        levels={"20001": ("Incident", [*level_holders, user("bot")])},
     )
     issue = site.add_issue("PAY", "Breach", SECRET, security="20001", reporter="alice")
     return site, issue

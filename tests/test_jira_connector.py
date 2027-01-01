@@ -213,7 +213,7 @@ def _permission_site() -> FakeJira:
         "PAY",
         group("payments"),
         roles={"10001": ("Developers", [user_actor("alice")])},
-        levels={"20001": ("Incident", [group("security")])},
+        levels={"20001": ("Incident", [group("security"), user("bot")])},
     )
     site.add_issue("PAY", "old", updated=T0)
     site.add_issue("PAY", "secret", updated=T0, security="20001")
@@ -246,7 +246,7 @@ async def test_permission_changes_trigger_a_full_reindex(change: str) -> None:
     elif change == "user removed from role":
         site.projects["PAY"].roles["10001"] = ("Developers", [])
     elif change == "level member changed":
-        site.projects["PAY"].levels["20001"] = ("Incident", [group("payments")])
+        site.projects["PAY"].levels["20001"] = ("Incident", [group("payments"), user("bot")])
     elif change == "expanded group membership changed":
         site.groups["security"].members.add("alice")
     elif change == "comment-only group membership changed":

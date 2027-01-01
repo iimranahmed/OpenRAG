@@ -1298,7 +1298,7 @@ def test_jira_permissions_hold_on_pgvector(monkeypatch: pytest.MonkeyPatch) -> N
     """Spec 016 (T021, T029): Jira access enforced in the store through vector, keyword and
     hybrid search, for project grants, a security level and a restricted comment; and a
     withdrawal removes an earlier indexed copy."""
-    from fake_jira import TOKEN, FakeJira, group, logged_in, user_actor
+    from fake_jira import TOKEN, FakeJira, group, logged_in, user, user_actor
     from fastapi.testclient import TestClient
     from jira_helpers import jira_source, no_sleep
     from psycopg import connect, sql
@@ -1321,7 +1321,7 @@ def test_jira_permissions_hold_on_pgvector(monkeypatch: pytest.MonkeyPatch) -> N
         levels={
             "20001": (
                 "Incident",
-                [group("security")],
+                [group("security"), user("bot")],
             )
         },
     )
@@ -1376,6 +1376,11 @@ def test_jira_permissions_hold_on_pgvector(monkeypatch: pytest.MonkeyPatch) -> N
             )
             assert c.post("/v1/sources/jira/sync").status_code == 200
             assert "numbat" not in seen(c, "carol@acme.test", "staff,payments,security")
+            # The account loses browse on PAY: everything from PAY goes, in the store
+            # (review 4, ADR 0013 delete_matching), and LUNCH stays.
+            site.browse = {"LUNCH"}
+            assert c.post("/v1/sources/jira/sync").status_code == 200
+            assert seen(c, "carol@acme.test", "staff,payments,security") == {"platypus"}
     finally:
         with connect(PG_URL, autocommit=True) as conn:
             conn.execute(

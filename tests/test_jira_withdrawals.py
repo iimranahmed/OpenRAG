@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from fake_jira import TOKEN, FakeJira, anyone, app_role, group, user, user_actor
+from fake_jira import TOKEN, FakeJira, anyone, app_role, group, holder, role, user, user_actor
 from jira_helpers import connector
 
 from openrag.chunking.text import TextChunker
@@ -242,3 +242,77 @@ async def test_unresolvable_project_withdraws_issues_jira_no_longer_lists() -> N
     project.grants = [app_role("jira-core")]
     await index.sync(connector(site))
     assert not await index.finds("bob@acme.test")
+
+
+# --- finding 2: a security level that excludes the sync account -----------------------
+
+
+def level_site(*level: dict[str, object]) -> tuple[FakeJira, object]:
+    site = FakeJira()
+    team(site)
+    site.add_group("secteam", "alice")
+    site.add_project("PAY", group("everyone"), levels={"L1": ("Security team", list(level))})
+    issue = site.add_issue("PAY", "Gateway", SECRET)
+    return site, issue
+
+
+@pytest.mark.parametrize("full", [False, True])
+async def test_issue_moved_to_a_level_hiding_it_from_the_account_is_withdrawn(
+    full: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """probe1 p1: the issue goes under a level the sync account is not in, so Jira's
+    search stops returning it to the connector, incremental or full. The project fails
+    closed, naming the level, and the old copy goes."""
+    site, issue = level_site(group("secteam"))
+    levels, site.projects["PAY"].levels = site.projects["PAY"].levels, {}
+    index = Index()
+    await index.sync(connector(site))
+    assert await index.finds("bob@acme.test")
+
+    site.projects["PAY"].levels = levels  # the level is added, and the issue moved into it
+    issue.security = "L1"  # type: ignore[attr-defined]
+    site.hidden.add(issue.id)  # type: ignore[attr-defined]
+    later(issue)
+    result = await index.sync(connector(site), full=full)
+    assert [(s.path, s.reason) for s in result.skipped] == [("PAY", "permission_unresolved")]
+    assert "security level Security team does not include the sync account" in caplog.text
+    assert not await index.finds("bob@acme.test")
+    assert not await index.finds("alice@acme.test")
+
+
+@pytest.mark.parametrize(
+    "holder",
+    [
+        user("bot"),
+        group("everyone"),
+        role("10"),
+        holder("projectLead"),
+        anyone(),
+        holder("applicationRole"),
+    ],
+    ids=["user", "group", "role", "lead", "anyone", "logged-in"],
+)
+async def test_a_level_that_includes_the_account_is_mirrored(holder: dict[str, object]) -> None:
+    site, issue = level_site(holder, user("alice"))
+    site.projects["PAY"].roles = {"10": ("Sync", [user_actor("bot")])}
+    site.projects["PAY"].lead = "bot"
+    issue.security = "L1"  # type: ignore[attr-defined]
+    conn = connector(site, logged_in_group="staff")
+    index = Index()
+    result = await index.sync(conn)
+    assert result.skipped == []
+    assert await index.finds("alice@acme.test")
+
+
+@pytest.mark.parametrize(
+    "holder",
+    [holder("reporter"), holder("assignee"), holder("userCustomField", "customfield_1")],
+)
+async def test_per_issue_level_holders_do_not_count_as_the_account(
+    holder: dict[str, object],
+) -> None:
+    """Whether the account is the reporter differs per issue, so it can't vouch for the
+    level: issues it is not on are hidden from it."""
+    site, _ = level_site(holder)
+    result = await Index().sync(connector(site))
+    assert [(s.path, s.reason) for s in result.skipped] == [("PAY", "permission_unresolved")]

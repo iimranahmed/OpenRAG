@@ -103,6 +103,7 @@ class FakeJira:
         self.time_zone = "UTC"
         self.admin = True
         self.browse: set[str] | None = None  # project keys the bot may browse (None: all)
+        self.hidden: set[str] = set()  # issue ids search does not return to the bot
         self.comment_page = 2  # comments embedded in search results before paging
         self.search_page = 2
         self.requests: list[httpx.Request] = []
@@ -199,7 +200,14 @@ class FakeJira:
         return out
 
     def _myself(self, m: re.Match[str], q: dict[str, str], _: Any) -> httpx.Response:
-        return httpx.Response(200, json={**self._user_json("bot"), "timeZone": self.time_zone})  # type: ignore[dict-item]
+        body: dict[str, Any] = {**(self._user_json("bot") or {}), "timeZone": self.time_zone}
+        if "groups" in q.get("expand", ""):
+            mine = [g for g in self.groups.values() if "bot" in g.members]
+            body["groups"] = {
+                "size": len(mine),
+                "items": [{"name": g.name, "groupId": g.id} for g in mine],
+            }
+        return httpx.Response(200, json=body)
 
     def _mypermissions(self, m: re.Match[str], q: dict[str, str], _: Any) -> httpx.Response:
         key = q.get("projectKey")
@@ -341,7 +349,7 @@ class FakeJira:
         keys = re.findall(r'"([A-Z][A-Z0-9_]+)"', jql.split(" AND ")[0])
         since = re.search(r'updated >= "([^"]+)"', jql)
         tz = ZoneInfo(self.time_zone)
-        hits = [i for i in self.issues if i.project in keys]
+        hits = [i for i in self.issues if i.project in keys and i.id not in self.hidden]
         if since:
             cut = datetime.strptime(since.group(1), "%Y/%m/%d %H:%M").replace(tzinfo=tz)
             hits = [i for i in hits if i.updated >= cut]
