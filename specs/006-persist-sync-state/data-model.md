@@ -8,7 +8,8 @@
 | `synced_at` | timestamptz | When the last *successful* sync finished; database clock (R7). |
 | `documents` | int ≥ 0 | Documents processed by that sync. |
 | `chunks` | int ≥ 0 | Chunks written by that sync. |
-| `skipped` | int ≥ 0 | Files skipped by that sync (0 until #29 is wired in). |
+| `skipped` | int ≥ 0 | Files skipped by that sync. |
+| `settings` | text, nullable | Fingerprint of the source's type, options and access plus the indexing version, as of that sync. A different current value means the cursor is ignored and the next sync is full (review of #36). |
 
 **Lifecycle**: absent (never synced) → written by each successful sync (upsert, replaces
 the row) → removed with all others when its index's chunk table is created anew (R2).
