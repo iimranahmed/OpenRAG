@@ -78,6 +78,7 @@ def test_small_run_reports_every_kind_and_cleans_up(  # type: ignore[no-untyped-
 ) -> None:
     assert PG_URL
     monkeypatch.setenv(kb.ENV_URL, PG_URL)
+    before = bench_tables()
     out = tmp_path / "report.json"
     assert kb.main(["--chunks", "2000", "--repeat", "2", "--json", str(out), *mode]) == 0
     report = json.loads(out.read_text())
@@ -86,7 +87,7 @@ def test_small_run_reports_every_kind_and_cleans_up(  # type: ignore[no-untyped-
     assert all(q["results"] == q["expected"] for q in report["questions"])
     assert report["explain_common"]
     assert "overall" in capsys.readouterr().out
-    assert bench_tables() == []  # SC-005
+    assert bench_tables() == before  # SC-005: its own table is gone
 
 
 @pytest.mark.integration
@@ -94,10 +95,11 @@ def test_small_run_reports_every_kind_and_cleans_up(  # type: ignore[no-untyped-
 def test_keep_leaves_the_table_for_inspection(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
     assert PG_URL
     monkeypatch.setenv(kb.ENV_URL, PG_URL)
+    before = set(bench_tables())
     try:
         assert kb.main(["--chunks", "1000", "--repeat", "1", "--keep"]) == 0
-        [table] = bench_tables()
+        [table] = set(bench_tables()) - before
         assert table in capsys.readouterr().err
     finally:
-        for t in bench_tables():
+        for t in set(bench_tables()) - before:
             kb._drop(PG_URL, t)

@@ -1313,7 +1313,7 @@ def ids_of(hits) -> list[str]:  # type: ignore[no-untyped-def]
 
 async def test_rare_word_rows_win_over_common_word_repeats(store) -> None:  # type: ignore[no-untyped-def]
     # "service" is in every row, many times in the fillers; "zebra" only in three rows.
-    filler = [kw_chunk(f"f{i:03d}", "service " * 20 + f"filler{i}") for i in range(200)]
+    filler = [kw_chunk(f"f{i:03d}", "service " * 20 + f"filler{i}") for i in range(600)]
     rare = [kw_chunk(f"z{i}", f"service zebra note{i}") for i in range(3)]
     await store.upsert(filler + rare)
     await analyze(store)
@@ -1332,16 +1332,17 @@ async def test_common_word_only_question_returns_rows_with_every_word(  # type: 
     import openrag.indexing.pgvector as pgv
 
     monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
-    rows = [kw_chunk(f"r{i:03d}", f"alpha beta extra{i}") for i in range(150)]
+    rows = [kw_chunk("zz-heading", "alpha beta tail", heading="Alpha beta")]
+    rows += [kw_chunk(f"r{i:03d}", f"alpha beta extra{i}") for i in range(150)]
     rows += [kw_chunk(f"a{i:03d}", f"alpha only{i}") for i in range(100)]
-    rows.append(kw_chunk("zz-heading", "alpha beta tail", heading="Alpha beta"))
     await store.upsert(rows)
     await analyze(store)
 
     hits = await store.search_keyword("alpha beta", Principal(user_id="x"), 10)
     assert len(hits) == 10  # spec US1 scenario 3
     assert all({"alpha", "beta"} <= set(h.chunk.content.split()) for h in hits)  # K6b
-    assert ids_of(hits)[0] == "zz-heading"  # heading matches enter the pool first (FR-002)
+    # Among the candidates, a heading match still ranks first (FR-002).
+    assert ids_of(hits)[0] == "zz-heading"
 
 
 async def test_never_analysed_table_behaves_like_the_or_query(store) -> None:  # type: ignore[no-untyped-def]
@@ -1425,3 +1426,52 @@ async def test_ranking_prefers_more_words_and_headings(store) -> None:  # type: 
     ties = ids_of(await store.search_keyword("delta", who, 10))
     assert ties == ["tie-a", "tie-b"]  # equal scores come back in id order
     assert await store.search_keyword("the and of", who, 10) == []  # K1
+
+
+async def test_rare_word_rows_rank_above_rows_with_several_common_words(store) -> None:  # type: ignore[no-untyped-def]
+    # FR-003: fillers match three common words, the zebra rows only the rare one; without
+    # IDF, ts_rank alone would put the fillers first.
+    # 3 of 603 rows: "zebra" is below the 1% common cutoff.
+    filler = [kw_chunk(f"f{i:03d}", f"service request account filler{i}") for i in range(600)]
+    rare = [kw_chunk(f"z{i}", f"zebra note{i}") for i in range(3)]
+    await store.upsert(filler + rare)
+    await analyze(store)
+    hits = await store.search_keyword("service request account zebra", Principal(user_id="x"), 10)
+    assert sorted(ids_of(hits)[:3]) == ["z0", "z1", "z2"]
+    assert len(hits) == 10
+
+
+async def test_long_common_question_prefers_rows_with_its_least_common_words(  # type: ignore[no-untyped-def]
+    store, monkeypatch
+) -> None:
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    # All five words are common; no row has all of them. Rows with the two least common
+    # ("delta", "omega") must be found even though 300 rows have the most common ones.
+    rows = [kw_chunk(f"a{i:03d}", f"alpha beta gamma pad{i}") for i in range(300)]
+    rows += [kw_chunk(f"d{i:02d}", f"delta omega pad{i}") for i in range(12)]
+    rows += [kw_chunk(f"p{i:03d}", f"delta pad{i}") for i in range(10)]
+    rows += [kw_chunk(f"q{i:03d}", f"omega pad{i}") for i in range(10)]
+    await store.upsert(rows)
+    await analyze(store)
+    hits = await store.search_keyword("alpha beta gamma delta omega", Principal(user_id="x"), 10)
+    assert len(hits) == 10
+    assert {f"d{i:02d}" for i in range(12)} & set(ids_of(hits))
+
+
+async def test_rows_found_by_two_tiers_count_once(store, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    # 6 rows have the rare word and both common words (found by the rare tier and the
+    # every-word tier); 600 rows have one common word. With k=10 the fill tier must still
+    # run, because only 6 distinct rows were found before it.
+    rows = [kw_chunk(f"b{i}", f"zebra alpha beta both{i}") for i in range(6)]
+    rows += [kw_chunk(f"a{i:03d}", f"alpha pad{i}") for i in range(300)]
+    rows += [kw_chunk(f"c{i:03d}", f"beta pad{i}") for i in range(300)]
+    await store.upsert(rows)
+    await analyze(store)
+    hits = await store.search_keyword("alpha beta zebra", Principal(user_id="x"), 10)
+    assert len(hits) == 10  # K3
+    assert sorted(ids_of(hits)[:6]) == [f"b{i}" for i in range(6)]

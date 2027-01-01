@@ -103,13 +103,13 @@ prints the report and leaves 0 tables; the default `make test` does not run it.
 
 ### Tests for User Story 3 (MANDATORY - write first) ⚠️
 
-- [ ] T019 [P] [US3] Integration test in tests/test_benchmark_keyword.py: run the benchmark entry point at 2,000 chunks against `OPENRAG_TEST_PG_URL`; it exits 0, the report has every question kind with latency, relevance and hidden-returned = 0, and afterwards no `bench_kw_%` table exists (SC-005)
-- [ ] T020 [P] [US3] Test in tests/test_benchmark_keyword.py: without `OPENRAG_BENCH_PG_URL` the command exits non-zero with a message naming the variable and does not connect anywhere; `--keep` leaves the table and prints its name (test drops it)
+- [X] T019 [P] [US3] Integration test in tests/test_benchmark_keyword.py: run the benchmark entry point at 2,000 chunks against `OPENRAG_TEST_PG_URL`; it exits 0, the report has every question kind with latency, relevance and hidden-returned = 0, and afterwards no `bench_kw_%` table exists (SC-005)
+- [X] T020 [P] [US3] Test in tests/test_benchmark_keyword.py: without `OPENRAG_BENCH_PG_URL` the command exits non-zero with a message naming the variable and does not connect anywhere; `--keep` leaves the table and prints its name (test drops it)
 
 ### Implementation for User Story 3
 
-- [ ] T021 [US3] Add the `bench-keyword` target to the Makefile (`CHUNKS`, `JSON`, `ARGS` variables; requires `OPENRAG_BENCH_PG_URL`) per contracts/benchmark-cli.md, and make the 2,000-chunk run in T019 use the same entry point
-- [ ] T022 [US3] Check `make test` (no database) skips T019 and never starts the 1M run; check CI time is not materially increased by T019
+- [X] T021 [US3] Add the `bench-keyword` target to the Makefile (`CHUNKS`, `JSON`, `ARGS` variables; requires `OPENRAG_BENCH_PG_URL`) per contracts/benchmark-cli.md, and make the 2,000-chunk run in T019 use the same entry point
+- [X] T022 [US3] Check `make test` (no database) skips T019 and never starts the 1M run; check CI time is not materially increased by T019
 
 **Checkpoint**: all three stories independently verified.
 
