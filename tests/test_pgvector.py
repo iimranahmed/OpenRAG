@@ -1244,7 +1244,8 @@ async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
         s = new_store()
         await s.open()
         assert await s.sync_state().all() == {}  # created with the chunk table
-        await s.sync_state().save(SyncState(source="docs", cursor="42"))
+        async with s.sync_state().lock("docs") as lease:
+            await lease.save(SyncState(source="docs", cursor="42"))
         await s.close()
 
         s = new_store()  # normal restart: rows untouched
@@ -1262,7 +1263,8 @@ async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
         s = new_store()
         await s.open()
         assert await s.sync_state().all() == {}
-        await s.sync_state().save(SyncState(source="docs", cursor="7"))
+        async with s.sync_state().lock("docs") as lease:
+            await lease.save(SyncState(source="docs", cursor="7"))
         assert (await s.sync_state().get("docs")).cursor == "7"  # type: ignore[union-attr]
         await s.close()
     finally:
