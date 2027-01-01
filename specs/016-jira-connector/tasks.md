@@ -96,16 +96,16 @@ restricted comments are not indexed in US1).
 ### Tests (write first)
 
 - [X] T026 [P] [US2] Intersection tests in `tests/test_jira_access.py`: every rule in `data-model.md` Intersection rule (ANYONE/LOGGED_IN neutrality, common terms, user∈group, group∩group → common members as users, hidden emails dropped), plus a property test over generated sets and principals asserting `allowed(intersect(A,B)) ⇒ allowed(A) ∧ allowed(B)`
-- [ ] T027 [P] [US2] Security-level tests in `tests/test_jira_permissions.py`: level members (group, user, role, reporter, assignee, applicationRole) intersected with browse; unresolved level member → that issue skipped by key and withdrawn; a level that leaves no one → issue withdrawn, not reported; an issue indexed by an earlier sync whose access becomes unresolved or empty is removed from search (FR-009a)
-- [ ] T028 [P] [US2] Restricted-comment tests in `tests/test_jira_connector.py`: comment with narrower access → separate document per `data-model.md` Restricted comment document (id, url `focusedCommentId`, metadata) and not in the issue document; comment whose visibility equals the issue's access stays in the issue document; unresolvable visibility or no one → comment skipped (`<KEY> comment <id>`) and its comment document withdrawn, issue still indexed
-- [ ] T029 [P] [US2] Leak tests at API level (`tests/test_jira_permissions.py`) and on pgvector (`tests/test_pgvector.py`): `alice` (payments, not security) never gets PAY-7 or the restricted comment via vector, keyword, hybrid or `/v1/query`; `carol` (security + payments) gets PAY-7; a Developers member gets the comment
+- [X] T027 [P] [US2] Security-level tests in `tests/test_jira_permissions.py`: level members (group, user, role, reporter, assignee, applicationRole) intersected with browse; unresolved level member → that issue skipped by key and withdrawn; a level that leaves no one → issue withdrawn, not reported; an issue indexed by an earlier sync whose access becomes unresolved or empty is removed from search (FR-009a)
+- [X] T028 [P] [US2] Restricted-comment tests in `tests/test_jira_connector.py`: comment with narrower access → separate document per `data-model.md` Restricted comment document (id, url `focusedCommentId`, metadata) and not in the issue document; comment whose visibility equals the issue's access stays in the issue document; unresolvable visibility or no one → comment skipped (`<KEY> comment <id>`) and its comment document withdrawn, issue still indexed
+- [X] T029 [P] [US2] Leak tests at API level (`tests/test_jira_permissions.py`) and on pgvector (`tests/test_pgvector.py`): `alice` (payments, not security) never gets PAY-7 or the restricted comment via vector, keyword, hybrid or `/v1/query`; `carol` (security + payments) gets PAY-7; a Developers member gets the comment
 - [X] T030 [US2] Extend `tests/fake_jira.py` with `/project/{key}/issuesecuritylevelscheme` and `/issuesecurityschemes/level/member` (paged)
 
 ### Implementation
 
-- [ ] T031 [US2] Implement `intersect()` in `src/openrag/connectors/jira/access.py` per `data-model.md` Intersection rule, using `IdentityResolver` for group members
-- [ ] T032 [US2] Add security scheme/level member resolution to `src/openrag/connectors/jira/permissions.py` and compute `data-model.md` IssueAccess
-- [ ] T033 [US2] Index security-level issues and restricted comments in `src/openrag/connectors/jira/__init__.py` and `documents.py` (remove the US1 withholding), reporting unresolved items per `data-model.md` SkippedItem
+- [X] T031 [US2] Implement `intersect()` in `src/openrag/connectors/jira/access.py` per `data-model.md` Intersection rule, using `IdentityResolver` for group members
+- [X] T032 [US2] Add security scheme/level member resolution to `src/openrag/connectors/jira/permissions.py` and compute `data-model.md` IssueAccess
+- [X] T033 [US2] Index security-level issues and restricted comments in `src/openrag/connectors/jira/__init__.py` and `documents.py` (remove the US1 withholding), reporting unresolved items per `data-model.md` SkippedItem
 
 **Checkpoint**: US1 + US2 deliver the full permission model.
 
