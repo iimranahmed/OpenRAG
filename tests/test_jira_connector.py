@@ -331,8 +331,5 @@ async def test_failed_sync_keeps_the_stored_cursor_and_redoes_the_range(
             json={"query": "issue 3"},
             headers={"X-OpenRAG-User": "alice@acme.test", "X-OpenRAG-Groups": "payments"},
         )
-        ids = [h["chunk"]["document_id"] for h in r.json()]
-        assert len(ids) == len(set(ids)) or all(
-            ids.count(i) == len([h for h in r.json() if h["chunk"]["document_id"] == i])
-            for i in ids
-        )
+        chunk_ids = [h["chunk"]["id"] for h in r.json()]
+        assert chunk_ids and len(chunk_ids) == len(set(chunk_ids))  # one copy after re-indexing
