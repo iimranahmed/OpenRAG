@@ -27,6 +27,15 @@ results (50 by default, as candidates for hybrid fusion) are kept.
   measured relevance on the benchmark is at least 95% of today's and rare-word matches
   are never lost (FR-006, SC-003).
 
+### Session 2027-01-01
+
+- Q: The 1M benchmark meets 200 ms for callers who can see most of the index, but not
+  for callers who can see little of it (narrow access 218 ms, small source 253 ms, no
+  access 1,210 ms). Accept, add ACL/source indexes (schema change), or cap the scan
+  (breaks min(50, visible))? → A: Accept for this feature: SC-001 and SC-002 apply to
+  callers who can see most of the index; narrow-access, small-source and no-access
+  callers are recorded and moved to #44, which will specify indexes for them.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Keyword search stays fast as the index grows (Priority: P1)
@@ -133,9 +142,9 @@ clean database; it completes, prints the figures and leaves no tables behind.
   and returns the best-ranked matches.
 - Very long questions (many distinct words) do not make search slower than the SC-001
   target.
-- A user in no groups, with no public content matching, gets an empty list quickly
-  even when hidden content matches heavily: within the SC-001 target (it is part of
-  the benchmark question set).
+- A user in no groups, with no public content matching, gets an empty list even when
+  hidden content matches heavily. This case is measured in the benchmark; making it
+  fast is #44 (clarification 2027-01-01).
 - An index built before this change keeps working at startup without being altered
   (constitution Principle IV); if the improvement needs a schema change, such a table
   still searches correctly, and the operator is told how to rebuild it (drop and
@@ -208,11 +217,15 @@ clean database; it completes, prints the figures and leaves no tables behind.
 ### Measurable Outcomes
 
 - **SC-001**: On the ~1M-chunk benchmark corpus, keyword search returns its 50
-  candidates with a 95th-percentile latency of at most 200 ms across the question set,
-  including common-word questions, measured in the reference environment (the
-  project's Docker Compose Postgres on a developer laptop, warm cache).
-- **SC-002**: Going from a 100k-chunk to a 1M-chunk corpus (10× the content) increases
-  95th-percentile keyword-search latency by at most 2×.
+  candidates with a 95th-percentile latency of at most 200 ms for callers who can see
+  most of the index, across every question kind including common-word and long
+  questions, measured in the reference environment (the project's Docker Compose
+  Postgres on a developer laptop, warm cache). Narrow-access, small-source and
+  no-access callers are measured and reported but not held to this target; see #44
+  (clarification 2027-01-01).
+- **SC-002**: For the same callers as SC-001, going from a 100k-chunk to a 1M-chunk
+  corpus (10× the content) increases 95th-percentile keyword-search latency by at most
+  2×.
 - **SC-003**: On the labelled question set, relevance is at least 95% of the
   figure before the change, measured per question kind: for questions with a planted
   rare word, the share of its known-relevant chunks found among the 50 candidates (no

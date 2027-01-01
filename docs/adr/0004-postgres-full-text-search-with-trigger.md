@@ -91,9 +91,10 @@ words outranked them); every result of a common-word question contains all its w
 **Consequences.**
 - Questions from users who can see most of the index stay fast as it grows. Callers who
   can see little of it (narrow access, a small source, no access) still read past the
-  rows they cannot see: at 1M chunks 0.2–1.2 s, above the spec's 200 ms target, and at
-  100k slower than before. Fixing that needs a way to find a caller's rows without
-  reading the others (e.g. indexes usable by the permission predicate, which
+  rows they cannot see: at 1M chunks 0.2–1.2 s, and at 100k slower than before. Spec
+  015's 200 ms target was narrowed to the first group (clarification 2027-01-01); the
+  rest is #44, which needs a way to find a caller's rows without reading the others
+  (e.g. indexes usable by the permission predicate, which
   [ADR 0002](0002-enforce-permissions-in-the-store-query.md) / spec 007 dropped).
 - Results differ from the exhaustive ranking: rare-word rows first, and for common words
   the top 50 come from the first 250 matching visible rows rather than all of them.
