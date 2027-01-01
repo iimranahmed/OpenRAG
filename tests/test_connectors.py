@@ -229,9 +229,34 @@ async def test_empty_folder_and_empty_repo_sync_zero_documents(tmp_path: Path) -
 # --- Spec 002: skipping binary and unreadable files
 
 
-@pytest.mark.parametrize("stype", [SourceType.JIRA, SourceType.CONFLUENCE, SourceType.DATABASE])
+@pytest.mark.parametrize("stype", [SourceType.CONFLUENCE, SourceType.DATABASE])
 def test_connectors_without_skips_report_none(stype: SourceType) -> None:
     assert build_connector(SourceConfig(type=stype, name="x")).skipped() == []
+
+
+def test_jira_connector_reports_no_skips_before_a_fetch() -> None:
+    source = SourceConfig(
+        type=SourceType.JIRA,
+        name="x",
+        options={"url": "https://acme.atlassian.net", "projects": ["PAY"]},
+        auth={"type": "api_token", "email": "bot@acme.test", "secret_ref": "JIRA_TOKEN"},
+    )
+    assert build_connector(source).skipped() == []
+    assert build_connector(source).cursor() is None
+
+
+# --- Spec 016: SourceUnavailable keeps a remote location as given
+
+
+def test_source_unavailable_keeps_a_url_location() -> None:
+    from openrag.connectors.errors import SourceUnavailable
+
+    exc = SourceUnavailable("jira", "https://acme.atlassian.net", "is not reachable")
+    assert exc.path == "https://acme.atlassian.net"
+    assert str(exc) == "Source 'jira': https://acme.atlassian.net is not reachable"
+    local = SourceUnavailable("docs", Path("/tmp/docs"), "is missing")
+    assert local.path == Path("/tmp/docs")
+    assert str(local) == "Source 'docs': /tmp/docs is missing"
 
 
 def test_files_connector_reports_no_skips_before_a_fetch(docs_dir: Path) -> None:

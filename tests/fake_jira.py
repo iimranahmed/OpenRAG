@@ -378,7 +378,7 @@ class FakeJira:
     ) -> httpx.Response:
         ids = multi.get("accountId", [])
         values = [self._user_json(a) for a in ids if a in self.users]
-        return _page(values, q)
+        return _page(values, q, size_cap=200)
 
     def _group_members(self, m: re.Match[str], q: dict[str, str], _: Any) -> httpx.Response:
         group = next(

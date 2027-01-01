@@ -17,7 +17,7 @@ def client(docs_dir: Path) -> TestClient:
                 options={"path": str(docs_dir)},
                 access=AccessConfig(public=True),
             ),
-            SourceConfig(type=SourceType.JIRA, name="jira"),
+            SourceConfig(type=SourceType.CONFLUENCE, name="jira"),  # a stub (501)
         ]
     )
     return TestClient(create_app(cfg))

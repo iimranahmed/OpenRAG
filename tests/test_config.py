@@ -195,3 +195,83 @@ def test_llm_settings_defaults_and_limits() -> None:
     for bad_gen in ({"max_passages": 0}, {"max_context_chars": 999}):
         with pytest.raises(ValidationError):
             GenerationConfig(**bad_gen)  # type: ignore[arg-type]
+
+
+# --- Spec 016 (#7): Jira source settings, checked when the configuration loads
+
+JIRA_OPTIONS = {"url": "https://acme.atlassian.net/", "projects": ["PAY", "CORE"]}
+JIRA_AUTH = {"type": "api_token", "email": "bot@acme.test", "secret_ref": "JIRA_TOKEN"}
+
+
+def _jira(**overrides: object) -> object:
+    from openrag.core.config import SourceConfig
+
+    data: dict[str, object] = {
+        "type": "jira",
+        "name": "payments-jira",
+        "options": dict(JIRA_OPTIONS),
+        "auth": dict(JIRA_AUTH),
+    }
+    data.update(overrides)
+    return SourceConfig.model_validate(data)
+
+
+def test_a_valid_jira_source_loads_and_is_normalised() -> None:
+    from openrag.core.config import JiraOptions
+
+    source = _jira(options={**JIRA_OPTIONS, "logged_in_group": " staff "})
+    options = JiraOptions.model_validate(source.options)  # type: ignore[attr-defined]
+    assert options.url == "https://acme.atlassian.net"
+    assert options.projects == ["PAY", "CORE"]
+    assert options.logged_in_group == "staff"
+    assert JiraOptions.model_validate(JIRA_OPTIONS).logged_in_group is None
+
+
+@pytest.mark.parametrize(
+    ("options", "auth", "message"),
+    [
+        ({"projects": ["PAY"]}, JIRA_AUTH, r"options\.url: Field required"),
+        ({**JIRA_OPTIONS, "url": "http://acme.atlassian.net"}, JIRA_AUTH, "must be an https://"),
+        ({**JIRA_OPTIONS, "url": "https://acme.atlassian.net/jira"}, JIRA_AUTH, "no path"),
+        ({**JIRA_OPTIONS, "url": "https://acme.atlassian.net?x=1"}, JIRA_AUTH, "no path"),
+        ({**JIRA_OPTIONS, "projects": []}, JIRA_AUTH, "list at least one Jira project key"),
+        ({"url": JIRA_OPTIONS["url"]}, JIRA_AUTH, "list at least one Jira project key"),
+        ({**JIRA_OPTIONS, "projects": ["pay"]}, JIRA_AUTH, r"'pay' is not a Jira project key"),
+        ({**JIRA_OPTIONS, "projects": ["PAY", "PAY"]}, JIRA_AUTH, "PAY is listed twice"),
+        (
+            {**JIRA_OPTIONS, "logged_in_group": "  "},
+            JIRA_AUTH,
+            "logged_in_group: must not be empty",
+        ),
+        ({**JIRA_OPTIONS, "typo": 1}, JIRA_AUTH, r"options\.typo: Extra inputs"),
+        (JIRA_OPTIONS, {}, r"auth\.type: only api_token is supported"),
+        (JIRA_OPTIONS, {**JIRA_AUTH, "type": "oauth"}, r"auth\.type: only api_token is supported"),
+        (JIRA_OPTIONS, {**JIRA_AUTH, "email": "bot"}, r"auth\.email: .*email address"),
+        (
+            JIRA_OPTIONS,
+            {"type": "api_token", "email": "b@x.y"},
+            r"auth\.secret_ref: Field required",
+        ),
+        (JIRA_OPTIONS, {**JIRA_AUTH, "secret_ref": "my token"}, r"auth\.secret_ref: .*variable"),
+        (JIRA_OPTIONS, {**JIRA_AUTH, "token": "x"}, r"auth\.token: Extra inputs"),
+    ],
+)
+def test_jira_settings_errors_name_the_source(
+    options: dict[str, object], auth: dict[str, object], message: str
+) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match=rf"Source 'payments-jira'.*{message}"):
+        _jira(options=options, auth=auth)
+
+
+def test_jira_sources_still_refuse_access_settings() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match=r"Source 'payments-jira' \(jira\).*not supported"):
+        _jira(access={"public": True})
+
+
+def test_jira_token_is_not_read_when_the_config_loads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JIRA_TOKEN", raising=False)
+    _jira()  # the variable is checked when the source syncs (contracts/sync.md)

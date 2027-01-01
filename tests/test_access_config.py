@@ -104,7 +104,14 @@ def test_access_that_grants_no_one_is_rejected(stype: str) -> None:
 def test_access_on_a_source_with_its_own_permissions_is_rejected() -> None:
     with pytest.raises(ValidationError, match=r"Source 'jira' \(jira\).*not supported"):
         SourceConfig(type=SourceType.JIRA, name="jira", access=AccessConfig(public=True))
-    assert SourceConfig(type=SourceType.JIRA, name="jira").access is None
+    jira = SourceConfig(
+        type=SourceType.JIRA,
+        name="jira",
+        options={"url": "https://acme.atlassian.net", "projects": ["PAY"]},
+        auth={"type": "api_token", "email": "bot@acme.test", "secret_ref": "JIRA_TOKEN"},
+    )
+    assert jira.access is None
+    assert SourceConfig(type=SourceType.CONFLUENCE, name="wiki").access is None
 
 
 @pytest.mark.parametrize(

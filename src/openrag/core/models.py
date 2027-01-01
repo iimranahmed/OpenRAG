@@ -103,7 +103,7 @@ class SkippedFile(BaseModel):
     """An item a connector left out of a sync (spec 002, data-model.md SkippedFile)."""
 
     path: str  # relative to the source root, "/"-separated
-    reason: Literal["binary", "unreadable"]
+    reason: Literal["binary", "unreadable", "permission_unresolved"]  # last: spec 016
 
 
 def in_sources(chunk: Chunk, sources: Sequence[str] | None) -> bool:
