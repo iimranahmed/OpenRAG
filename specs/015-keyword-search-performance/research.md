@@ -222,3 +222,38 @@ allows). Replace the "can get slow" consequence. No new ADR: the decision to use
 Postgres full-text search is unchanged. README's keyword-search note mentions that
 `ANALYZE` statistics drive the speed-up (autovacuum handles it; a bulk load benefits
 from a manual `ANALYZE`).
+
+## R7. Implementation results (2027-01-01)
+
+Measured with the benchmark (R5) on the real `PgVectorStore` schema; full before/after
+table in [ADR 0004](../../docs/adr/0004-postgres-full-text-search-with-trigger.md)
+("Update (spec 015)"). The ad-hoc measurements in R1/R4 turned out optimistic: on the
+real, wider rows the first implementation (as planned) still took 0.7–2.3 s for
+common-word questions at 1M and 5.9 s for a caller with no access (three full passes).
+Changes made, in order, each measured on a kept 1M table:
+
+| Change | Why |
+|---|---|
+| Capped tiers read the GIN index only when their words' frequencies add up to ≤ 50% of rows; otherwise a scan with permissions checked first and `ts_match_vq` (not indexable), stopping at the cap | A bitmap for a word in most rows costs as much as the old query, before `LIMIT` applies |
+| Heading-first tier dropped | Same cost: it reads the common words' whole posting lists. Heading matches still rank first among candidates |
+| Every-word tier skipped when estimated (independence) rows < `top_k`/4 and it would scan | A 15-word question has no row with every word; the scan read the whole table for nothing |
+| New tier: the two least frequent common words; fill tier uses common words only | Long questions got arbitrary any-word rows; rare-word rows are already complete in tier 1 |
+| Rows with a rare question word rank first | With `ts_rank` alone, rows with three common words outranked the planted rare-word rows (FR-003) |
+| Visible-rows probe (≤ pool + 1 rows) | A caller who sees nothing made every capped tier read the whole table (3 passes) |
+| Pool 250 instead of 2,000 | 1M, broad user: 2,000 → 186–191 ms, 500 → 190–260 ms, 250 → 43–49 ms for common questions; narrow access 1.75 s → 0.60 s → 0.30 s. Relevance unchanged (all-words share 100%) |
+| Tier gates count distinct ids | A row found by two tiers could skip the fill tier and return fewer than `min(k, visible)` (K3) |
+
+Final figures against the spec (1M chunks unless noted):
+
+| Criterion | Result | Met? |
+|---|---|---|
+| SC-001 p95 ≤ 200 ms | Broad-user kinds 10–133 ms; narrow access 218 ms, small source 253 ms, no access 1,210 ms; overall p95 856 ms | **No** for callers who see little of the index |
+| SC-002 ≤ 2× from 100k to 1M | Overall p95 205 → 856 ms (4.2×); broad-user kinds ≤ 2.4× (common question 56 → 133 ms) | **No** overall |
+| SC-003 relevance ≥ 95% of before, no rare-word loss | Planted recall 100% (before 100% and 5%); all-words share 100% (= before); long question: all-words share 0% before and after (measure not applicable); word coverage 63% vs 81% | Yes on the spec's measure; long questions lose coverage |
+| SC-004 `min(50, visible)` and 0 hidden | All kinds, both sizes | Yes |
+| SC-005 one command, 0 tables left | `make bench-keyword`; interrupted runs clean up too | Yes |
+| Edge case: no-access caller "quickly" (within SC-001) | 865 ms median, 1,210 ms p95 (before 2.4 s / 2.9 s) | **No** |
+
+At 100k, callers who see little are slower than before (narrow access p95 103 → 291 ms,
+small source 132 → 249 ms, no access 87 → 127 ms), and rare-only questions pay ~7–20 ms
+for the statistics lookup and the probe. These need a user decision (see the PR).

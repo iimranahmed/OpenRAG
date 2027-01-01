@@ -61,7 +61,7 @@ all-words pool (all-common questions) (FR-001, contract K7; research R1–R4).
 ### Implementation for User Story 1
 
 - [X] T011 [US1] In src/openrag/indexing/pgvector.py add `_COMMON_LEXEME_FREQUENCY = 0.01` and `_KEYWORD_POOL = 2000` with comments citing research R3/R4, and rewrite the `search_keyword` statement: lexemes with frequencies from `pg_stats` (schema-qualified to the store's table, `tsv` column; missing → 0), `rank_q`/`rare_q`/`all_q`/`head_q`, rare tier or capped heading + all-words tier, `ts_rank(tsv, rank_q, 1)` ordering; ACL and source clauses unchanged in every branch (plan Design steps 1–4; contract K1, K4–K7)
-- [ ] T012 [US1] Run the benchmark at 100k and 1M (after-figures); if SC-001/SC-002 are missed, tune `_KEYWORD_POOL` (1,000 vs 2,000), `_COMMON_LEXEME_FREQUENCY` (0.5%/1%/2%) and, only if a plan regresses, one `SET LOCAL` planner option for the all-words branch (research R4 risk); record the chosen values and figures in research.md R3/R4
+- [X] T012 [US1] Run the benchmark at 100k and 1M (after-figures); if SC-001/SC-002 are missed, tune `_KEYWORD_POOL` (1,000 vs 2,000), `_COMMON_LEXEME_FREQUENCY` (0.5%/1%/2%) and, only if a plan regresses, one `SET LOCAL` planner option for the all-words branch (research R4 risk); record the chosen values and figures in research.md R3/R4
 
 **Checkpoint**: US1 tests pass; mixed and all-common questions are bounded.
 
@@ -87,7 +87,7 @@ SC-004); the integration tests below.
 ### Implementation for User Story 2
 
 - [X] T017 [US2] In src/openrag/indexing/pgvector.py add the fill tier to the `search_keyword` statement: when the earlier tiers give fewer than `top_k` visible rows, add rows matching any question word not already present, capped at `_KEYWORD_POOL`, guarded so it only runs when needed (plan Design step 3; contract K3)
-- [ ] T018 [US2] Run the benchmark at 1M and check SC-003 (relevance per kind vs `--baseline`, planted recall) and SC-004 (narrow-user, no-access and tiny-source counts, 0 hidden), and the `no_access` p95 against SC-001 (spec Edge Cases; research R1 "Known limit"); fix and re-run until met or, per research R1/R4, record any miss for the PR and ADR and raise it for a spec decision
+- [X] T018 [US2] Run the benchmark at 1M and check SC-003 (relevance per kind vs `--baseline`, planted recall) and SC-004 (narrow-user, no-access and tiny-source counts, 0 hidden), and the `no_access` p95 against SC-001 (spec Edge Cases; research R1 "Known limit"); fix and re-run until met or, per research R1/R4, record any miss for the PR and ADR and raise it for a spec decision — done: values and misses recorded in research.md R7
 
 **Checkpoint**: US1 + US2 tests pass three runs in a row; benchmark shows SC-001..SC-004.
 
@@ -117,10 +117,10 @@ prints the report and leaves 0 tables; the default `make test` does not run it.
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T023 [P] Update docs/adr/0004-postgres-full-text-search-with-trigger.md with an "Update (spec 015)" section: tiered candidates, statistics source, cutoff and pool values, before/after table (T007, T012, T018), the trade-off allowed by the Clarification, any SC miss; replace the "can get slow" consequence (FR-012, SC-006); update docs/adr/README.md if its summary line changes
-- [ ] T024 [P] Update README.md keyword-search notes: speed-up relies on `ANALYZE` statistics (autovacuum; run `ANALYZE <table>` after a large first sync) and how to run `make bench-keyword`; mark #15 done in docs/feature-breakdown.md
-- [ ] T025 Run quickstart.md end to end: `make lint typecheck test`, `make test-integration` three times in a row, leftover tables = 0, benchmark at 100k and 1M; put the before/after table in the PR description (SC-006)
-- [ ] T026 Mark completed tasks `[X]` in this file
+- [X] T023 [P] Update docs/adr/0004-postgres-full-text-search-with-trigger.md with an "Update (spec 015)" section: tiered candidates, statistics source, cutoff and pool values, before/after table (T007, T012, T018), the trade-off allowed by the Clarification, any SC miss; replace the "can get slow" consequence (FR-012, SC-006); update docs/adr/README.md if its summary line changes
+- [X] T024 [P] Update README.md keyword-search notes: speed-up relies on `ANALYZE` statistics (autovacuum; run `ANALYZE <table>` after a large first sync) and how to run `make bench-keyword`; mark #15 done in docs/feature-breakdown.md
+- [X] T025 Run quickstart.md end to end: `make lint typecheck test`, `make test-integration` three times in a row, leftover tables = 0, benchmark at 100k and 1M; put the before/after table in the PR description (SC-006)
+- [X] T026 Mark completed tasks `[X]` in this file
 
 ---
 

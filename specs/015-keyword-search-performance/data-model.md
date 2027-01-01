@@ -15,7 +15,7 @@ Built inside the keyword search statement from the question text.
 | `lexemes` | The question's distinct stemmed words, from `to_tsvector(text_search_config, text)` | Empty → the search returns `[]` (unchanged edge case) |
 | `frequency` (per lexeme) | Estimated share of rows containing the lexeme, read from the planner statistics for the `tsv` column (`pg_stats.most_common_elems` / `most_common_elem_freqs`) | Lexemes absent from the statistics are treated as rare (frequency 0) |
 | `match_query` | The tsquery that decides which rows are candidates: OR of the lexemes whose frequency is below `common_cutoff` | If no lexeme is rare: AND of all lexemes (heading matches first), capped at `pool`; then the fill tier (research R1) |
-| `pool` | Maximum visible rows taken from a capped tier before ranking | Module constant `_KEYWORD_POOL`, default 2,000, confirmed by the benchmark (research R4) |
+| `pool` | Maximum visible rows taken from a capped tier before ranking | Module constant `_KEYWORD_POOL`, 250 after the benchmark (research R7; planned 2,000) |
 | `rank_query` | OR of all lexemes; used only for `ts_rank` | Same as today's query, so matching more words and heading matches still rank higher (FR-002) |
 | `common_cutoff` | Frequency at or above which a lexeme no longer selects candidates on its own | Module constant `_COMMON_LEXEME_FREQUENCY`, default 0.01, confirmed from the benchmark (research R3); not user configuration in this feature |
 

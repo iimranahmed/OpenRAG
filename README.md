@@ -468,6 +468,24 @@ and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
 3. The `cursor` shown by `GET /v1/sources` now ends in `|access=<fingerprint>`; treat it
    as opaque.
 
+### Keyword search on large indexes
+
+With `keyword_store: {type: postgres}`, keyword search no longer scores every chunk that
+shares a common word with the question. It uses the Postgres statistics for the chunk
+table to tell rare words from common ones: chunks with a rare question word come first,
+and common words only pick a bounded set of candidates
+([ADR 0004](docs/adr/0004-postgres-full-text-search-with-trigger.md), spec 015).
+
+- Postgres keeps those statistics up to date by itself (autovacuum runs `ANALYZE`). After
+  a large first sync, run `ANALYZE <vector_store.table>;` once so the speed-up applies
+  straight away; until then, search behaves as before.
+- Users who can see only a small part of the index (or a search limited to a small
+  source) are slower than others, because Postgres still has to read past the chunks
+  they cannot see.
+- To measure keyword search on your hardware, point `OPENRAG_BENCH_PG_URL` at a
+  **throwaway** Postgres with pgvector and run `make bench-keyword CHUNKS=100000`
+  (add `ARGS=--baseline` for the old query). It builds its own table and drops it.
+
 ### Configuration mistakes are reported, not ignored
 
 - **Source names must be unique.** Two sources with the same `name` stop OpenRAG from
