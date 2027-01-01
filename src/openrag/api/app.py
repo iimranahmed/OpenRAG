@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from openrag import __version__
@@ -28,9 +29,12 @@ from openrag.core.interfaces import (
     SyncStateStore,
 )
 from openrag.core.models import Answer, Chunk, Principal, ScoredChunk
-from openrag.generation.answerer import Answerer
+from openrag.embeddings import EmbeddingUnavailable
+from openrag.generation.answerer import Answerer, passage_char_budget
 from openrag.generation.errors import (
     GenerationError,
+    LLMContextTruncated,
+    LLMModelMissing,
     LLMNotConfigured,
     LLMRefused,
     LLMTimeout,
@@ -90,8 +94,10 @@ def principal(
 def _status_for(error: GenerationError) -> int:
     if isinstance(error, LLMUnavailable):
         return error.status
-    if isinstance(error, LLMNotConfigured):
+    if isinstance(error, (LLMNotConfigured, LLMModelMissing)):
         return 503
+    if isinstance(error, LLMContextTruncated):
+        return 502
     if isinstance(error, LLMTimeout):
         return 504
     if isinstance(error, LLMRefused):
@@ -130,8 +136,15 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         {s.name: s.type for s in config.sources},
         config.generation,
         candidates=config.retrieval.top_k,
+        context_chars=passage_char_budget(config.generation, config.llm),
     )
     app.state.sync_state = index.sync_state
+
+    @app.exception_handler(EmbeddingUnavailable)
+    async def embedding_unavailable(request: Request, exc: EmbeddingUnavailable) -> JSONResponse:
+        """The embedding server isn't ready (spec 014): sync, search and query say why.
+        A failed sync raises before its cursor is stored, so the position doesn't move."""
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     def cfg(request: Request) -> OpenRAGConfig:
         return request.app.state.config  # type: ignore[no-any-return]

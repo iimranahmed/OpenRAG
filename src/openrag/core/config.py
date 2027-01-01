@@ -39,6 +39,11 @@ class ModelConfig(BaseModel):
 
 # The local model server (Ollama) used by default (spec 014, ADR 0012).
 LOCAL_MODEL_URL = "http://localhost:11434/v1"
+# Tokens kept free in the context window for the system prompt, the question and the
+# document framing, on top of llm.max_tokens for the answer (spec 014 research R4).
+PROMPT_ALLOWANCE_TOKENS = 2048
+# At least this many tokens of passages must fit, or llm.context_tokens is too small.
+MIN_PASSAGE_TOKENS = 512
 
 
 def _provider_defaults(
@@ -81,6 +86,10 @@ class LLMConfig(ModelConfig):
     provider: Literal["anthropic", "openai"] = "openai"
     model: str = "llama3.1:8b"
     max_tokens: int = Field(default=4096, ge=1)
+    # The model's context window in tokens. Prompts are sized to fit it, and a reply that
+    # shows the server cut the prompt is an error (spec 014). For Ollama, start the server
+    # with OLLAMA_CONTEXT_LENGTH at least this large.
+    context_tokens: int = Field(default=16384, ge=1)
     # Local models on a CPU take about a minute per answer, plus loading the model on the
     # first request (spec 014); lower it on GPU machines or with hosted models.
     timeout_seconds: float = Field(default=300.0, gt=0)
@@ -98,7 +107,20 @@ class LLMConfig(ModelConfig):
     @model_validator(mode="before")
     @classmethod
     def _defaults_for_provider(cls, data: Any) -> Any:
-        return _provider_defaults(data, "openai", {"anthropic": {"model": "claude-sonnet-5-5"}})
+        # Claude's context window is far larger than a local model's.
+        anthropic = {"model": "claude-sonnet-5-5", "context_tokens": 200_000}
+        return _provider_defaults(data, "openai", {"anthropic": anthropic})
+
+    @model_validator(mode="after")
+    def _window_fits_the_answer(self) -> LLMConfig:
+        needed = self.max_tokens + PROMPT_ALLOWANCE_TOKENS + MIN_PASSAGE_TOKENS
+        if self.context_tokens < needed:
+            raise ValueError(
+                f"llm.context_tokens ({self.context_tokens}) must be at least {needed}: "
+                f"llm.max_tokens ({self.max_tokens}) for the answer, plus "
+                f"{PROMPT_ALLOWANCE_TOKENS + MIN_PASSAGE_TOKENS} for the question and passages"
+            )
+        return self
 
 
 class GenerationConfig(BaseModel):

@@ -94,3 +94,51 @@ async def test_default_embedder_calls_the_local_server_keyless() -> None:
     assert "authorization" not in request.headers
     assert request.extensions["timeout"]["read"] == 120
     await emb.close()  # type: ignore[attr-defined]
+
+
+# --- Spec 014 US2 (#32): clear errors from the embedding server
+
+LOCAL = "http://localhost:11434/v1"
+
+
+def _local_embedder(handler: object) -> OpenAICompatibleEmbedder:
+    from openrag.core.config import EmbeddingConfig
+    from openrag.indexing.factory import build_embedder
+
+    emb = build_embedder(EmbeddingConfig(), transport=httpx.MockTransport(handler))  # type: ignore[arg-type]
+    assert isinstance(emb, OpenAICompatibleEmbedder)
+    return emb
+
+
+def _raise(exc_type: type[httpx.RequestError]) -> object:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc_type("boom", request=request)
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    ("handler", "expected"),
+    [
+        (_raise(httpx.ConnectError), f"Could not reach the embedding model at {LOCAL}"),
+        (_raise(httpx.ReadTimeout), "within 120 s; raise embeddings.timeout_seconds"),
+        (
+            lambda r: httpx.Response(
+                404, json={"error": 'model "nomic-embed-text" not found, try pulling it first'}
+            ),
+            "run: ollama pull nomic-embed-text",
+        ),
+        (
+            lambda r: httpx.Response(404, json={"error": {"code": "model_not_found"}}),
+            "Embedding model 'nomic-embed-text' is not available",
+        ),
+        (lambda r: httpx.Response(500, json={"error": "oops"}), "failed (HTTP 500)"),
+    ],
+)
+async def test_embedding_server_errors_are_clear(handler: object, expected: str) -> None:
+    from openrag.embeddings import EmbeddingUnavailable
+
+    with pytest.raises(EmbeddingUnavailable) as exc:
+        await _local_embedder(handler).embed(["SECRET DOCUMENT TEXT"])
+    assert expected in str(exc.value)
+    assert "SECRET DOCUMENT TEXT" not in str(exc.value)

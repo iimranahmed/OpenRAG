@@ -16,11 +16,19 @@ class LLMTimeout(GenerationError):
 
 
 class LLMUnavailable(GenerationError):
-    """The provider is busy (status 503) or failed / unreachable (status 502)."""
+    """The provider is busy or unreachable (status 503) or failed (status 502)."""
 
-    def __init__(self, message: str, *, busy: bool = False) -> None:
+    def __init__(self, message: str, *, busy: bool = False, status: int | None = None) -> None:
         super().__init__(message)
-        self.status = 503 if busy else 502
+        self.status = status if status is not None else (503 if busy else 502)
+
+
+class LLMModelMissing(GenerationError):
+    """The server doesn't have the configured model, e.g. not pulled into Ollama (503)."""
+
+
+class LLMContextTruncated(GenerationError):
+    """The server cut the prompt to fit a smaller context window than configured (502)."""
 
 
 class LLMIncomplete(GenerationError):

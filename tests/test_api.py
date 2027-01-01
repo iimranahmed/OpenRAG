@@ -797,3 +797,75 @@ def test_query_with_default_llm_settings_goes_to_the_local_server(docs_dir: Path
     assert str(request.url) == "http://localhost:11434/v1/chat/completions"
     assert "authorization" not in request.headers
     assert json.loads(request.content)["model"] == "llama3.1:8b"
+
+
+# --- Spec 014 US2 (#32): errors from a local model server reach the caller clearly
+
+
+@pytest.mark.parametrize(
+    ("error_name", "status"),
+    [("model_missing", 503), ("unreachable", 503), ("truncated", 502), ("timeout", 504)],
+)
+def test_query_maps_local_model_errors(docs_dir: Path, error_name: str, status: int) -> None:
+    from conftest import FakeLLM
+
+    from openrag.generation.errors import (
+        LLMContextTruncated,
+        LLMModelMissing,
+        LLMTimeout,
+        LLMUnavailable,
+    )
+
+    error = {
+        "model_missing": LLMModelMissing("Model 'm' is not available; run: ollama pull m"),
+        "unreachable": LLMUnavailable("Could not reach the language model", status=503),
+        "truncated": LLMContextTruncated("The model server cut the prompt"),
+        "timeout": LLMTimeout("raise llm.timeout_seconds"),
+    }[error_name]
+    with query_app(docs_dir, FakeLLM(error=error)) as c:
+        c.post("/v1/sources/docs/sync")
+        r = c.post("/v1/query", json={"question": "What is the retry policy for gateway timeouts?"})
+    assert r.status_code == status
+    assert r.json()["detail"] == str(error)
+
+
+class _DownEmbedder:
+    """An embedder whose server is not running."""
+
+    identity = "openai/nomic-embed-text"
+    dimensions = 768
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        from openrag.embeddings import EmbeddingUnavailable
+
+        raise EmbeddingUnavailable("Could not reach the embedding model at X. Is Ollama running?")
+
+
+def test_embedding_server_down_is_503_on_sync_search_and_query(
+    docs_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import FakeLLM
+
+    import openrag.indexing.factory as factory
+    from openrag.core.config import OpenRAGConfig
+
+    monkeypatch.setattr(factory, "build_embedder", lambda config: _DownEmbedder())
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(docs_dir)},
+        access=AccessConfig(public=True),
+    )
+    llm = FakeLLM("x [1].")
+    # Default embeddings (the local server); startup must not contact it (FR-010).
+    with TestClient(create_app(OpenRAGConfig(sources=[src]), llm=llm)) as c:
+        assert c.get("/v1/health").status_code == 200
+        sync = c.post("/v1/sources/docs/sync")
+        search = c.post("/v1/search", json={"query": "retry policy"})
+        query = c.post("/v1/query", json={"question": "retry policy"})
+        sources = c.get("/v1/sources").json()
+    for r in (sync, search, query):
+        assert r.status_code == 503
+        assert "Is Ollama running?" in r.json()["detail"]
+    assert sources[0]["cursor"] is None  # a failed sync doesn't advance the position
+    assert llm.calls == []

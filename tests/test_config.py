@@ -218,6 +218,8 @@ def test_defaults_follow_the_provider_written_in_the_file() -> None:
     from openrag.core.config import EmbeddingConfig, LLMConfig
 
     assert LLMConfig(provider="anthropic").model == "claude-sonnet-5-5"
+    # Claude's window is large, so existing Claude configs with a big max_tokens still load.
+    assert LLMConfig(provider="anthropic", max_tokens=32_000).context_tokens == 200_000
     assert LLMConfig(provider="openai").model == "llama3.1:8b"
     hashed = EmbeddingConfig(provider="hash")
     assert (hashed.model, hashed.dimensions) == ("hash", 256)
@@ -284,3 +286,20 @@ def test_example_file_resolves_to_the_defaults(
     for got, want in ((cfg.llm, default.llm), (cfg.embeddings, default.embeddings)):
         assert got.model_dump(exclude={"base_url"}) == want.model_dump(exclude={"base_url"})
         assert got.base_url == expected_url
+
+
+# --- Spec 014 US2 (#32): the model's context window
+
+
+def test_context_tokens_default_and_validation() -> None:
+    from pydantic import ValidationError
+
+    from openrag.core.config import PROMPT_ALLOWANCE_TOKENS, LLMConfig
+
+    assert LLMConfig().context_tokens == 16384
+    # Room for the answer, the prompt's own text and at least a few passages is required.
+    with pytest.raises(ValidationError, match=r"llm.context_tokens .* llm.max_tokens"):
+        LLMConfig(context_tokens=4096, max_tokens=4096)
+    with pytest.raises(ValidationError, match="llm.context_tokens"):
+        LLMConfig(context_tokens=4096 + PROMPT_ALLOWANCE_TOKENS, max_tokens=4096)
+    assert LLMConfig(context_tokens=8192, max_tokens=1024).context_tokens == 8192
