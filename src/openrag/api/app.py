@@ -7,6 +7,7 @@ the index, so it survives restarts when the index does (spec 006).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -39,7 +40,16 @@ from openrag.generation.errors import (
 from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
-from openrag.worker.pipeline import SyncResult, ingest, settings_applied, source_settings
+from openrag.worker.pipeline import (
+    SyncResult,
+    ingest,
+    settings_applied,
+    source_settings,
+    unapplied_sources,
+    unapplied_warning,
+)
+
+log = logging.getLogger(__name__)
 
 
 class SearchRequest(BaseModel):
@@ -112,6 +122,11 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             if hasattr(store, "open"):
                 await store.open()
         try:
+            # Say which sources still have content indexed with other settings (spec
+            # 018). Reads only: no lock, no writes, no syncs (Principle IV).
+            stored = await index.sync_state.all()
+            for source, state in unapplied_sources(config.sources, stored):
+                log.warning(unapplied_warning(source, state))
             yield
         finally:
             for store in index.writers:

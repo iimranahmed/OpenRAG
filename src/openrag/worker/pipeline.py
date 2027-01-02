@@ -60,6 +60,26 @@ def unapplied_sources(
     return [(s, st) for s, st in pending if not settings_applied(s, st)]
 
 
+def unapplied_warning(source: SourceConfig, state: SyncState | None) -> str:
+    """The startup warning for a source whose settings aren't applied (spec 018).
+
+    Names the source, why and the fix; never the fingerprint or the access values.
+    """
+    settings = "settings (including access)" if source.access else "settings"
+    old = "access" if source.access else "settings"
+    fix = f"Sync it: POST /v1/sources/{source.name}/sync"
+    if state is None or state.settings is None:
+        return (
+            f"Source '{source.name}': no sync is recorded for it; content indexed earlier "
+            f"(e.g. by an older version) may not reflect its current {settings}. {fix}"
+        )
+    at = f" at {state.synced_at.isoformat()}" if state.synced_at else ""
+    return (
+        f"Source '{source.name}': {settings} changed since its last sync{at}; "
+        f"content indexed before may still have the old {old}. {fix}"
+    )
+
+
 @dataclass
 class SyncResult:
     source: str
