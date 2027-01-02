@@ -2,11 +2,14 @@
 
 Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers; real SSO
 replaces them in Phase 2. Sync state (where each source's last sync stopped) is stored with
-the index, so it survives restarts when the index does (spec 006).
+the index, so it survives restarts when the index does (spec 006). At startup, one warning
+is logged per source whose last sync used other settings or that has no recorded sync;
+`GET /v1/sources` shows the same as `settings_applied` (spec 018).
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -39,7 +42,16 @@ from openrag.generation.errors import (
 from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
-from openrag.worker.pipeline import SyncResult, ingest, source_settings
+from openrag.worker.pipeline import (
+    SyncResult,
+    ingest,
+    settings_applied,
+    source_settings,
+    unapplied_sources,
+    unapplied_warning,
+)
+
+log = logging.getLogger(__name__)
 
 
 class SearchRequest(BaseModel):
@@ -77,6 +89,9 @@ class SourceInfo(BaseModel):
     type: str
     cursor: str | None = None
     last_sync: LastSync | None = None  # None: never synced, or the index was rebuilt since
+    # Whether the last successful sync used the current settings (spec 018); when false,
+    # content may still be indexed with other settings, access included, until a sync.
+    settings_applied: bool
 
 
 def principal(
@@ -112,6 +127,11 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             if hasattr(store, "open"):
                 await store.open()
         try:
+            # Say which sources still have content indexed with other settings (spec
+            # 018). Reads only: no lock, no writes, no syncs (Principle IV).
+            stored = await index.sync_state.all()
+            for source, state in unapplied_sources(config.sources, stored):
+                log.warning(unapplied_warning(source, state))
             yield
         finally:
             for store in index.writers:
@@ -158,7 +178,11 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             )
             out.append(
                 SourceInfo(
-                    name=s.name, type=s.type, cursor=st.cursor if st else None, last_sync=last
+                    name=s.name,
+                    type=s.type,
+                    cursor=st.cursor if st else None,
+                    last_sync=last,
+                    settings_applied=settings_applied(s, st),
                 )
             )
         return out
@@ -176,7 +200,7 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                 previous = None if full else await store.get(name)
                 # A cursor is only valid for the settings it was made with: after a change
                 # to path, include, access or OpenRAG's indexing, sync everything again.
-                since = previous.cursor if previous and previous.settings == settings else None
+                since = previous.cursor if previous and settings_applied(source, previous) else None
                 result = await ingest(connector, TextChunker(), request.app.state.writers, since)
                 # Saved only after a successful sync: a failure keeps the previous position.
                 await lease.save(

@@ -754,3 +754,229 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+# -- Spec 018: warn when a source's settings haven't been applied by a sync yet --------
+
+import logging  # noqa: E402
+
+
+def startup_warnings(caplog: pytest.LogCaptureFixture, source: str) -> list[str]:
+    """Warnings the app logged about ``source`` (logger openrag.api.app)."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "openrag.api.app"
+        and r.levelno == logging.WARNING
+        and r.getMessage().startswith(f"Source '{source}':")
+    ]
+
+
+def drop_sync_state_table(table: str) -> None:
+    import psycopg
+    from psycopg import sql
+
+    assert PG_URL
+    with psycopg.connect(PG_URL, autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP TABLE {}").format(sql.Identifier(f"{table}_sync_state")))
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_startup_warns_about_a_changed_access_until_synced(
+    two_sources: tuple[Path, Path], pg_table: str, caplog: pytest.LogCaptureFixture, _: int
+) -> None:
+    """US1.1, US1.2, Principle I: a source just restricted to a group is reported."""
+    restricted, _folder = two_sources
+    caplog.set_level(logging.WARNING, logger="openrag.api.app")
+    with pg_app(pg_table, [files_source(restricted, name="ledger")]) as first:
+        assert first.post("/v1/sources/ledger/sync").status_code == 200
+    caplog.clear()
+    changed = [files_source(restricted, name="ledger", groups={"payments"})]
+    with pg_app(pg_table, changed) as second:  # restart with the access restricted
+        [warning] = startup_warnings(caplog, "ledger")
+        assert "settings (including access) changed since its last sync at " in warning
+        assert "may still have the old access" in warning
+        assert warning.endswith("Sync it: POST /v1/sources/ledger/sync")
+        assert "payments" not in warning  # FR-005
+        assert second.post("/v1/sources/ledger/sync").status_code == 200
+    caplog.clear()
+    with pg_app(pg_table, changed):
+        assert startup_warnings(caplog, "ledger") == []
+
+
+@pytest.mark.parametrize("backend", ["memory", pytest.param("pgvector", marks=needs_pg)])
+def test_startup_warns_about_a_never_synced_source(
+    docs_dir: Path, pg_table: str, caplog: pytest.LogCaptureFixture, backend: str
+) -> None:
+    """US1.3: no recorded sync."""
+    caplog.set_level(logging.WARNING, logger="openrag.api.app")
+    sources = [files_source(docs_dir)]
+    app = (
+        pg_app(pg_table, sources)
+        if backend == "pgvector"
+        else TestClient(create_app(OpenRAGConfig(sources=sources)))
+    )
+    with app:
+        [warning] = startup_warnings(caplog, "docs")
+        assert "no sync is recorded for it" in warning
+        assert warning.endswith("Sync it: POST /v1/sources/docs/sync")
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_no_startup_warnings_when_every_source_is_synced(
+    docs_dir: Path, tmp_path: Path, pg_table: str, caplog: pytest.LogCaptureFixture, _: int
+) -> None:
+    """US1.4 / FR-003 / SC-002."""
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "note.md").write_text("another source")
+    sources = [files_source(docs_dir), files_source(other, name="other", groups={"eng"})]
+    with pg_app(pg_table, sources) as first:
+        for name in ("docs", "other"):
+            assert first.post(f"/v1/sources/{name}/sync").status_code == 200
+    caplog.set_level(logging.WARNING, logger="openrag.api.app")
+    caplog.clear()
+    with pg_app(pg_table, sources):
+        assert startup_warnings(caplog, "docs") == startup_warnings(caplog, "other") == []
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_startup_warns_about_a_changed_include(
+    docs_dir: Path, pg_table: str, caplog: pytest.LogCaptureFixture, _: int
+) -> None:
+    """Edge case: only a non-access setting changed; still reported.
+
+    The fingerprint can't tell which setting changed, so a source with configured access
+    (every files source) still gets the "(including access)" wording (contract).
+    """
+    with pg_app(pg_table, [files_source(docs_dir)]) as first:
+        first.post("/v1/sources/docs/sync")
+    md_only = files_source(docs_dir)
+    md_only.options["include"] = ["**/*.md"]
+    caplog.set_level(logging.WARNING, logger="openrag.api.app")
+    caplog.clear()
+    with pg_app(pg_table, [md_only]):
+        [warning] = startup_warnings(caplog, "docs")
+        assert "changed since its last sync at " in warning
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_upgrade_from_an_index_without_sync_state_is_reported(
+    docs_dir: Path, pg_table: str, caplog: pytest.LogCaptureFixture, _: int
+) -> None:
+    """US1.3, the issue's case: chunks exist, but no sync is recorded for them."""
+    with pg_app(pg_table, [files_source(docs_dir)]) as first:
+        first.post("/v1/sources/docs/sync")
+    drop_sync_state_table(pg_table)  # as if indexed by a version before spec 006
+    caplog.set_level(logging.WARNING, logger="openrag.api.app")
+    caplog.clear()
+    with pg_app(pg_table, [files_source(docs_dir)]) as upgraded:
+        assert upgraded.post("/v1/search", json={"query": "exponential backoff"}).json()
+        [warning] = startup_warnings(caplog, "docs")
+        assert "no sync is recorded for it" in warning
+        assert upgraded.get("/v1/sources").json()[0]["settings_applied"] is False
+
+
+def sync_state_rows(table: str) -> list[tuple[object, ...]]:
+    import psycopg
+    from psycopg import sql
+
+    assert PG_URL
+    with psycopg.connect(PG_URL) as conn:
+        query = sql.SQL("SELECT * FROM {} ORDER BY source").format(
+            sql.Identifier(f"{table}_sync_state")
+        )
+        return conn.execute(query).fetchall()
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_startup_check_changes_nothing(
+    two_sources: tuple[Path, Path], pg_table: str, caplog: pytest.LogCaptureFixture, _: int
+) -> None:
+    """FR-006, FR-007: reporting writes nothing, syncs nothing and hides nothing."""
+    restricted, _folder = two_sources
+    query = {"query": "ledger reconciliation"}
+    member = {"X-OpenRAG-User": "carol", "X-OpenRAG-Groups": "payments"}
+    bob = {"X-OpenRAG-User": "bob"}
+    with pg_app(pg_table, [files_source(restricted, name="ledger")]) as first:
+        first.post("/v1/sources/ledger/sync")
+        before = sync_state_rows(pg_table)
+        seen = [first.post("/v1/search", json=query, headers=h).json() for h in (member, bob)]
+    caplog.set_level(logging.WARNING, logger="openrag.api.app")
+    caplog.clear()
+    changed = [files_source(restricted, name="ledger", groups={"payments"})]
+    with pg_app(pg_table, changed) as second:
+        assert startup_warnings(caplog, "ledger")
+        assert sync_state_rows(pg_table) == before
+        # Warn only (spec decision 3): until synced, search is as it was.
+        assert [second.post("/v1/search", json=query, headers=h).json() for h in (member, bob)] == (
+            seen
+        )
+
+
+def listed(c: TestClient, name: str) -> dict[str, object]:
+    return next(s for s in c.get("/v1/sources").json() if s["name"] == name)  # type: ignore[no-any-return]
+
+
+@pytest.mark.parametrize("backend", ["memory", pytest.param("pgvector", marks=needs_pg)])
+def test_sources_show_whether_settings_are_applied(
+    two_sources: tuple[Path, Path], pg_table: str, backend: str
+) -> None:
+    """US2.2, US2.4, FR-004: false until a sync succeeds, then true with no restart."""
+    import shutil
+
+    from openrag.worker.pipeline import source_settings
+
+    restricted, _folder = two_sources
+    sources = [files_source(restricted, name="ledger", groups={"payments"})]
+    with (
+        pg_app(pg_table, sources)
+        if backend == "pgvector"
+        else TestClient(create_app(OpenRAGConfig(sources=sources)))
+    ) as c:
+        ledger = listed(c, "ledger")
+        assert (ledger["settings_applied"], ledger["last_sync"]) == (False, None)
+        assert c.post("/v1/sources/ledger/sync").status_code == 200
+        assert listed(c, "ledger")["settings_applied"] is True
+        assert source_settings(sources[0]) not in c.get("/v1/sources").text  # FR-005
+        # US2.3: a failed sync doesn't make a not-applied source look applied.
+        moved = restricted.with_name("moved")
+        shutil.move(restricted, moved)
+        c.app.state.config = OpenRAGConfig(  # type: ignore[attr-defined]
+            sources=[files_source(restricted, name="ledger", groups={"eng"})]
+        )
+        assert listed(c, "ledger")["settings_applied"] is False
+        assert c.post("/v1/sources/ledger/sync").status_code == 409
+        assert listed(c, "ledger")["settings_applied"] is False
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_sources_show_a_changed_access_as_not_applied_after_restart(
+    two_sources: tuple[Path, Path], pg_table: str, _: int
+) -> None:
+    """US2.1: not applied, with the last sync still shown; a sync makes it applied."""
+    restricted, _folder = two_sources
+    with pg_app(pg_table, [files_source(restricted, name="ledger")]) as first:
+        first.post("/v1/sources/ledger/sync")
+        last = listed(first, "ledger")["last_sync"]
+    changed = [files_source(restricted, name="ledger", groups={"payments"})]
+    with pg_app(pg_table, changed) as second:
+        ledger = listed(second, "ledger")
+        assert (ledger["settings_applied"], ledger["last_sync"]) == (False, last)
+        second.post("/v1/sources/ledger/sync")
+        assert listed(second, "ledger")["settings_applied"] is True
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_a_sync_on_one_instance_shows_as_applied_on_another(
+    two_sources: tuple[Path, Path], pg_table: str, _: int
+) -> None:
+    """US2.5 / SC-003: two instances sharing the index, one syncs."""
+    restricted, _folder = two_sources
+    with pg_app(pg_table, [files_source(restricted, name="ledger")]) as first:
+        first.post("/v1/sources/ledger/sync")
+    changed = [files_source(restricted, name="ledger", groups={"payments"})]
+    with pg_app(pg_table, changed) as a, pg_app(pg_table, changed) as b:
+        assert listed(b, "ledger")["settings_applied"] is False
+        assert a.post("/v1/sources/ledger/sync").status_code == 200
+        assert listed(b, "ledger")["settings_applied"] is True

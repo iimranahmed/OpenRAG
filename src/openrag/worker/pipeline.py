@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from openrag.core.config import SourceConfig
-from openrag.core.interfaces import Chunker, ChunkStore, Connector
+from openrag.core.interfaces import Chunker, ChunkStore, Connector, SyncState
 from openrag.core.models import SkippedFile
 
 log = logging.getLogger(__name__)
@@ -40,6 +40,44 @@ def source_settings(source: SourceConfig) -> str:
     }
     text = json.dumps(material, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def settings_applied(source: SourceConfig, state: SyncState | None) -> bool:
+    """Whether the source's last successful sync used its current settings (spec 018).
+
+    The same comparison decides whether a sync may continue from the stored cursor, so
+    "applied" and "the next sync is incremental" never disagree. No recorded sync, or one
+    recorded without settings, counts as not applied.
+    """
+    return state is not None and state.settings == source_settings(source)
+
+
+def unapplied_sources(
+    sources: Sequence[SourceConfig], states: Mapping[str, SyncState]
+) -> list[tuple[SourceConfig, SyncState | None]]:
+    """Configured sources whose settings aren't applied yet, with their stored state."""
+    pending = ((s, states.get(s.name)) for s in sources)
+    return [(s, st) for s, st in pending if not settings_applied(s, st)]
+
+
+def unapplied_warning(source: SourceConfig, state: SyncState | None) -> str:
+    """The startup warning for a source whose settings aren't applied (spec 018).
+
+    Names the source, why and the fix; never the fingerprint or the access values.
+    """
+    settings = "settings (including access)" if source.access else "settings"
+    old = "access" if source.access else "settings"
+    fix = f"Sync it: POST /v1/sources/{source.name}/sync"
+    if state is None or state.settings is None:
+        return (
+            f"Source '{source.name}': no sync is recorded for it; content indexed earlier "
+            f"(e.g. by an older version) may not reflect its current {settings}. {fix}"
+        )
+    at = f" at {state.synced_at.isoformat()}" if state.synced_at else ""
+    return (
+        f"Source '{source.name}': {settings} changed since its last sync{at}; "
+        f"content indexed before may still have the old {old}. {fix}"
+    )
 
 
 @dataclass
