@@ -9,7 +9,7 @@ import logging
 import mimetypes
 import os
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -17,7 +17,7 @@ from typing import Literal
 from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
-from openrag.core.models import Document, SkippedFile, SourceType
+from openrag.core.models import Document, ListedItem, SkippedFile, SourceListing, SourceType
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +164,82 @@ class FilesConnector:
                 parts.append(chunk)
         return b"".join(parts)
 
+    def access_changed(self, since: str | None) -> bool:
+        """True when `since` is missing, from before access settings, or has another
+        fingerprint: the indexed copies may carry other ACLs (spec 001 FR-007)."""
+        return self._since_timestamp(since) == 0.0
+
+    async def list_items(self) -> SourceListing:
+        """Every included file and whether it can be indexed (ADR 0015).
+
+        Reads no content: a file is classified by its name and a cheap seek. A locked
+        folder is reported in ``unlistable`` instead of being reported as absent, so a
+        permission problem never looks like a deletion. A listing failure (the root is
+        gone, or unreadable) raises ``SourceUnavailable`` before anything is written.
+        """
+        self._check_root()  # before anything else: a vanished root must not look empty
+        saved, self._skipped = self._skipped, []
+        items: list[ListedItem] = []
+        try:
+            paths = self._paths()
+            for path in paths:
+                rel = self._rel(path)
+                try:
+                    rel.encode("utf-8")
+                except UnicodeEncodeError:  # can't be stored or shown, like fetch()
+                    self._skip(rel, "unreadable", ": file name is not valid UTF-8")
+                    continue
+                try:
+                    with path.open("rb") as f:
+                        is_binary = b"\x00" in f.read(_CHUNK)
+                except OSError as exc:
+                    self._skip(rel, "unreadable", f": {exc.strerror or exc}")
+                    items.append(ListedItem(path=rel, status="unreadable"))
+                    continue
+                items.append(ListedItem(path=rel, status="binary" if is_binary else "present"))
+            unlistable = [s.path for s in self._skipped if s.path.endswith("/")]
+        finally:
+            self._skipped = saved
+        return SourceListing(items=items, unlistable=unlistable)
+
+    async def read(self, paths: Sequence[str]) -> AsyncIterator[Document]:
+        """Documents for the given relative paths, through the same reader as fetch().
+
+        Used by the pipeline for items it decided to index (a new file, a changed one, or
+        one whose access was re-applied). A path that vanished or turned binary since the
+        listing is skipped and yields nothing: the pipeline keeps the earlier decision.
+        """
+        wanted = set(paths)
+        for path in self._paths():
+            rel = self._rel(path)
+            if rel not in wanted:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+                data = self._read_text_bytes(path)
+            except OSError as exc:
+                self._skip(rel, "unreadable", f": {exc.strerror or exc}")
+                continue
+            if data is None:
+                self._skip(rel, "binary")
+                continue
+            yield self._document(path, mtime, data)
+
+    def _document(self, path: Path, mtime: float, data: bytes) -> Document:
+        rel = self._rel(path)
+        return Document(
+            id=f"{self.name}:{rel}",
+            source=self.source_type,
+            source_name=self.name,
+            title=rel,
+            content=data.decode("utf-8", errors="replace"),
+            url=path.as_uri(),
+            mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
+            metadata={"path": rel},
+            acl=self.acl.model_copy(deep=True),
+            updated_at=datetime.fromtimestamp(mtime, UTC),
+        )
+
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
         self._check_root()  # before yielding anything: a failed sync writes nothing
         since_ts = self._since_timestamp(since)
@@ -195,18 +271,7 @@ class FilesConnector:
             if data is None:  # binary; also guarantees no NUL reaches the store
                 self._skip(rel, "binary")
                 continue
-            yield Document(
-                id=f"{self.name}:{rel}",
-                source=self.source_type,
-                source_name=self.name,
-                title=rel,
-                content=data.decode("utf-8", errors="replace"),
-                url=path.as_uri(),
-                mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
-                metadata={"path": rel},
-                acl=self.acl.model_copy(deep=True),
-                updated_at=datetime.fromtimestamp(mtime, UTC),
-            )
+            yield self._document(path, mtime, data)
         cursor = f"{latest}{_ACCESS_TAG}{self.access.fingerprint()}"
         # Unreadable paths are remembered in the cursor and checked again next time,
         # whatever their mtime: fixing permissions doesn't change it (spec 002 R4).

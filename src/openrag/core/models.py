@@ -44,6 +44,33 @@ class ACL(BaseModel):
         )
 
 
+class ListedItem(BaseModel):
+    """One item a source listing found (ADR 0015).
+
+    ``status`` says whether the item can be indexed now:
+    - ``present``: readable text; indexed (or already indexed and unchanged);
+    - ``binary``: content with a NUL byte, not text;
+    - ``unparsed``: a type no parser handles yet (PDF before #9, DOCX after it);
+    - ``unreadable``: a temporary permission or read error (retried).
+    An item that is not ``present`` keeps any earlier chunks only while the source's
+    access is unchanged; the pipeline deletes them when the access was narrowed, so an
+    old copy never survives a restriction (Principle I).
+    """
+
+    path: str  # relative to the source root, "/"-separated, shown to operators
+    status: Literal["present", "binary", "unparsed", "unreadable"]
+    # The folder this item is under could not be listed: unknown means keep (never delete).
+    unlisted_under: bool = False
+
+
+class SourceListing(BaseModel):
+    """What one sync of a source can see: every included item, and the folders that
+    could not be listed at all (ADR 0015). Built once per sync."""
+
+    items: list[ListedItem] = Field(default_factory=list)
+    unlistable: list[str] = Field(default_factory=list)
+
+
 class Document(BaseModel):
     """A normalized unit of content from a source (file, issue, page, table...)."""
 

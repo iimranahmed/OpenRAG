@@ -41,6 +41,9 @@ class InMemoryKeywordStore:
         for cid in [cid for cid, c in self._chunks.items() if c.document_id == document_id]:
             del self._chunks[cid], self._tf[cid]
 
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        return {c.document_id for c in self._chunks.values() if c.document_id.startswith(prefix)}
+
     async def search(
         self,
         query: str,

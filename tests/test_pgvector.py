@@ -1278,3 +1278,20 @@ async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
     finally:
         await drop(table)
         await drop(state_table)
+
+
+# --- ADR 0015: document ids per source prefix ----------------------------------------------
+
+
+async def test_document_ids_lists_only_the_prefix_and_deduplicates(store) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert(
+        [
+            Chunk(id="a1", document_id="docs:a.md", position=0, content="a", acl=ACL(public=True)),
+            Chunk(id="a2", document_id="docs:a.md", position=1, content="b", acl=ACL(public=True)),
+            Chunk(id="b1", document_id="docs:b.md", position=0, content="c", acl=ACL(public=True)),
+            Chunk(id="o1", document_id="other:x.md", position=0, content="d", acl=ACL(public=True)),
+        ]
+    )
+    assert await store.document_ids(prefix="docs:") == {"docs:a.md", "docs:b.md"}
+    assert await store.document_ids(prefix="other:") == {"other:x.md"}
+    assert "docs:a.md" in await store.document_ids()

@@ -41,7 +41,9 @@ whole sources unindexable.
   operator action; it must be limited to operators once real authentication exists
   (#4).
 - Content indexed from a file that later became binary or unreadable stays until
-  stale-content removal exists (#6).
+  stale-content removal exists (#6). *Addressed by [ADR 0015](0015-sync-listing-and-reconcile-contract.md):
+  a sync now lists the source once and deletes the chunks of an item that can no
+  longer be read when its source's access has changed.*
 
 ## Alternatives considered
 

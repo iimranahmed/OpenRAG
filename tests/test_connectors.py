@@ -676,3 +676,89 @@ async def test_locked_folder_whose_name_is_not_utf8_is_reported_safely(
     assert [(s.path, s.reason) for s in conn.skipped()] == [("caf\ufffd/", "unreadable")]
     for s in conn.skipped():
         SkippedFile.model_validate_json(s.model_dump_json())  # serialisable
+
+
+# --- ADR 0015: one listing, then reconcile (spec 010/#6, spec 011/#9) ----------------------
+
+
+async def test_binary_file_loses_its_text_when_access_is_narrowed(tmp_path: Path) -> None:
+    """Principle I: an old copy must not stay public after the source is restricted,
+    even when the file can no longer be read (review of #40, item 1)."""
+    from openrag.core.models import Principal
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    note = folder / "policy.md"
+    note.write_text("# Policy\n\nlunch menu and public text")
+    stores = [InMemoryKeywordStore()]  # type: ignore[list-item]
+    public = files_conn(folder, public=True)
+    first = await ingest(public, TextChunker(), stores)
+    assert first.documents == 1
+    hits = await stores[0].search("lunch menu", Principal(user_id="bob"), 10)
+    assert any("lunch menu" in h.chunk.content for h in hits)  # type: ignore[union-attr]
+
+    # the file becomes binary, and the source is restricted to hr
+    note.write_bytes(b"\x00\x01binary now")
+    restricted = files_conn(folder, groups={"hr"})
+    second = await ingest(restricted, TextChunker(), stores, since=public.cursor())
+    assert second.deleted == 1
+    assert await stores[0].search("lunch menu", Principal(user_id="bob"), 10) == []
+
+
+async def test_unreadable_file_keeps_its_chunks_when_access_is_unchanged(tmp_path: Path) -> None:
+    """A transient permission problem is not a deletion (ADR 0015)."""
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    note = folder / "notes.md"
+    note.write_text("# Notes\n\nreconcile rule text")
+    stores = [InMemoryKeywordStore()]  # type: ignore[list-item]
+    conn = files_conn(folder, public=True)
+    await ingest(conn, TextChunker(), stores)
+    note.chmod(0)
+    try:
+        again = files_conn(folder, public=True)
+        result = await ingest(again, TextChunker(), stores, since=conn.cursor())
+        assert result.deleted == 0
+        assert "docs:notes.md" in await stores[0].document_ids(prefix="docs:")
+    finally:
+        note.chmod(0o644)
+
+
+async def test_rename_keeps_the_content_even_with_a_cursor(tmp_path: Path) -> None:
+    """A rename keeps mtime, so fetch() skips it; the listing still finds it (item 2)."""
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    old = folder / "a.md"
+    old.write_text("# A\n\nrenamed content stays searchable")
+    stores = [InMemoryKeywordStore()]  # type: ignore[list-item]
+    conn = files_conn(folder, public=True)
+    await ingest(conn, TextChunker(), stores)
+    old.rename(folder / "b.md")
+    second = await ingest(
+        files_conn(folder, public=True), TextChunker(), stores, since=conn.cursor()
+    )
+    assert second.deleted == 1
+    assert second.documents == 1
+    held = await stores[0].document_ids(prefix="docs:")
+    assert held == {"docs:b.md"}
+
+
+async def test_locked_folder_is_not_treated_as_deleted(tmp_path: Path) -> None:
+    """A folder that cannot be listed is unknown: keep what is under it (item 3)."""
+    folder = tmp_path / "docs"
+    locked = folder / "secret"
+    locked.mkdir(parents=True)
+    (folder / "open.md").write_text("# Open\n\nopen text")
+    (locked / "inside.md").write_text("# Inside\n\nlocked text")
+    stores = [InMemoryKeywordStore()]  # type: ignore[list-item]
+    conn = files_conn(folder, public=True)
+    await ingest(conn, TextChunker(), stores)
+    locked.chmod(0)
+    try:
+        second = await ingest(
+            files_conn(folder, public=True), TextChunker(), stores, since=conn.cursor()
+        )
+        assert second.deleted == 0
+        assert "docs:secret/inside.md" in await stores[0].document_ids(prefix="docs:")
+    finally:
+        locked.chmod(0o755)
