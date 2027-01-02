@@ -1,8 +1,10 @@
 """HTTP API.
 
-Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers; real SSO
-replaces them in Phase 2. Sync state (where each source's last sync stopped) is stored with
-the index, so it survives restarts when the index does (spec 006).
+Every endpoint except /v1/health runs as a caller resolved by ``openrag.auth`` (spec 017,
+ADR 0014): ``auth.mode: secured`` proves it with a provider token or client secret;
+``auth.mode: dev`` trusts the X-OpenRAG-User / X-OpenRAG-Groups headers and is for local
+use only. Sync state (where each source's last sync stopped) is stored with the index,
+so it survives restarts when the index does (spec 006).
 """
 
 from __future__ import annotations
@@ -13,9 +15,12 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from openrag import __version__
+from openrag.auth import Authenticator, AuthError, ProviderUnavailable, build_authenticator
+from openrag.auth.errors import ADMIN_REQUIRED, RETRY_AFTER_SECONDS
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
 from openrag.connectors.errors import SourceUnavailable
@@ -79,12 +84,22 @@ class SourceInfo(BaseModel):
     last_sync: LastSync | None = None  # None: never synced, or the index was rebuilt since
 
 
-def principal(
+async def caller(
+    request: Request,
+    authorization: Annotated[str | None, Header()] = None,
     x_openrag_user: Annotated[str, Header()] = "anonymous",
     x_openrag_groups: Annotated[str, Header()] = "",
 ) -> Principal:
-    groups = {g.strip() for g in x_openrag_groups.split(",") if g.strip()}
-    return Principal(user_id=x_openrag_user, groups=groups)
+    """The verified caller (spec 017); the X-OpenRAG-* headers count only in dev mode."""
+    authenticator: Authenticator = request.app.state.authenticator
+    return await authenticator.authenticate(authorization, x_openrag_user, x_openrag_groups)
+
+
+async def admin_caller(who: Annotated[Principal, Depends(caller)]) -> Principal:
+    """An administrator (spec 017 US4): 403 for anyone else; dev mode makes everyone one."""
+    if not who.admin:
+        raise HTTPException(403, ADMIN_REQUIRED)
+    return who
 
 
 def _status_for(error: GenerationError) -> int:
@@ -99,8 +114,14 @@ def _status_for(error: GenerationError) -> int:
     return 502
 
 
-def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> FastAPI:
+def create_app(
+    config: OpenRAGConfig | None = None,
+    llm: LLM | None = None,
+    authenticator: Authenticator | None = None,
+) -> FastAPI:
     config = config or load_config()
+    # Refuses to start without an `auth` section; never contacts the provider (spec 017).
+    authenticator = authenticator or build_authenticator(config)
     index = build_index(config)
     # Built without contacting the provider; credentials are checked on first use, so
     # startup, search and sync never depend on them (spec 003 FR-012).
@@ -119,8 +140,26 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                     await store.close()
             if hasattr(llm, "close"):
                 await llm.close()
+            await authenticator.aclose()
 
     app = FastAPI(title="OpenRAG", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(AuthError)
+    async def unauthenticated(_: Request, exc: AuthError) -> JSONResponse:
+        return JSONResponse(
+            {"detail": exc.reason},
+            status_code=401,
+            headers={"WWW-Authenticate": exc.www_authenticate()},
+        )
+
+    @app.exception_handler(ProviderUnavailable)
+    async def provider_unavailable(_: Request, exc: ProviderUnavailable) -> JSONResponse:
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=503,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        )
+
     app.state.config = config
     app.state.writers = index.writers
     app.state.retriever = HybridRetriever(index.searchers, config.retrieval.top_k)
@@ -132,6 +171,7 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         candidates=config.retrieval.top_k,
     )
     app.state.sync_state = index.sync_state
+    app.state.authenticator = authenticator
 
     def cfg(request: Request) -> OpenRAGConfig:
         return request.app.state.config  # type: ignore[no-any-return]
@@ -141,10 +181,12 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
 
     @app.get("/v1/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+        return {"status": "ok", "version": __version__, "auth": authenticator.mode}
 
     @app.get("/v1/sources")
-    async def list_sources(request: Request) -> list[SourceInfo]:
+    async def list_sources(
+        request: Request, _: Annotated[Principal, Depends(admin_caller)]
+    ) -> list[SourceInfo]:
         stored = await states(request).all()
         out = []
         for s in cfg(request).sources:
@@ -164,7 +206,12 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
         return out
 
     @app.post("/v1/sources/{name}/sync")
-    async def sync_source(name: str, request: Request, full: bool = False) -> SyncResult:
+    async def sync_source(
+        name: str,
+        request: Request,
+        _: Annotated[Principal, Depends(admin_caller)],
+        full: bool = False,
+    ) -> SyncResult:
         source = next((s for s in cfg(request).sources if s.name == name), None)
         if source is None:
             raise HTTPException(404, f"Unknown source '{name}'")
@@ -201,7 +248,7 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
 
     @app.get("/v1/documents/{document_id:path}", response_model=DocumentResponse)
     async def get_document(
-        document_id: str, request: Request, who: Annotated[Principal, Depends(principal)]
+        document_id: str, request: Request, who: Annotated[Principal, Depends(caller)]
     ) -> DocumentResponse:
         """A document and its chunks the caller may see (spec 013).
 
@@ -220,13 +267,13 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
 
     @app.post("/v1/search")
     async def search(
-        body: SearchRequest, request: Request, who: Annotated[Principal, Depends(principal)]
+        body: SearchRequest, request: Request, who: Annotated[Principal, Depends(caller)]
     ) -> list[ScoredChunk]:
         return await request.app.state.retriever.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
 
     @app.post("/v1/query")
     async def query(
-        body: QueryRequest, request: Request, who: Annotated[Principal, Depends(principal)]
+        body: QueryRequest, request: Request, who: Annotated[Principal, Depends(caller)]
     ) -> Answer:
         answerer: Answerer = request.app.state.answerer
         if body.stream:  # spec 003 FR-013; data-model.md QueryRequest.stream

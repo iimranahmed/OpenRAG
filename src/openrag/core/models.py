@@ -25,10 +25,16 @@ class SourceType(StrEnum):
 
 
 class Principal(BaseModel):
-    """The identity a query runs as."""
+    """The identity a query runs as (spec 017, data-model.md Principal).
 
-    user_id: str
+    ``user_id`` is None when the caller has no verified user name; it then matches no
+    user entry in any ACL, only public content and its groups.
+    """
+
+    user_id: str | None
     groups: set[str] = Field(default_factory=set)
+    admin: bool = False  # may sync and list sources (spec 017 US4)
+    method: Literal["dev", "oidc", "client"] = "dev"
 
 
 class ACL(BaseModel):
@@ -40,7 +46,9 @@ class ACL(BaseModel):
 
     def allows(self, principal: Principal) -> bool:
         return (
-            self.public or principal.user_id in self.users or bool(self.groups & principal.groups)
+            self.public
+            or (principal.user_id is not None and principal.user_id in self.users)
+            or bool(self.groups & principal.groups)
         )
 
 

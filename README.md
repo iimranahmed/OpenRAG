@@ -21,6 +21,7 @@
 - [Security & Permissions](#security--permissions)
 - [Getting Started](#getting-started)
 - [Configuration](#configuration)
+- [Authentication](#authentication)
 - [API Overview](#api-overview)
 - [Evaluation & Observability](#evaluation--observability)
 - [Project Structure](#project-structure)
@@ -225,7 +226,7 @@ Security is a core design goal, not an add-on.
 
 - **ACL mirroring** – Source permissions (Jira project roles, Confluence space/page restrictions, repo access, Drive sharing) are synced and stored with each chunk.
 - **Query-time enforcement** – Retrieval is pre-filtered by the requesting user's identity and groups; content they cannot see is never sent to the LLM.
-- **Identity mapping** – SSO (OIDC / SAML) identities are mapped to source-system accounts.
+- **Authenticated callers** – API callers prove who they are with an OpenID Connect token or a client secret; verified emails and mapped groups are matched against source permissions (see [Authentication](#authentication)).
 - **Read-only database access** – Text-to-SQL runs with read-only credentials, statement allow-lists, row limits and timeouts.
 - **Secrets management** – Connector credentials are encrypted at rest and can be loaded from Vault / cloud secret managers.
 - **PII handling** – Optional PII detection and redaction during ingestion.
@@ -275,8 +276,9 @@ open the interactive API page at **http://localhost:8000/docs**.
 2. Expand **POST /v1/search**, click **Try it out**, set the request body to
    `{"query": "retry policy"}` and click **Execute**. Results show each chunk's text,
    its `breadcrumb` (file › heading) and score.
-3. The **x-openrag-user** / **x-openrag-groups** fields set who is searching (dev-mode
-   headers, not authentication). `local-docs` is public in the example config, so
+3. The **x-openrag-user** / **x-openrag-groups** fields set who is searching (the
+   example config uses `auth.mode: dev`, where these headers are trusted; see
+   [Authentication](#authentication)). `local-docs` is public in the example config, so
    everyone sees it; give a source `access: {groups: [eng]}` (see
    [Access control for sources](#access-control-for-sources)) and only callers with
    `eng` in **x-openrag-groups** will find it.
@@ -354,11 +356,12 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
 | **Answer generation** (`/v1/query`): cited answers from Claude or any OpenAI-compatible model, permission-aware | ✅ |
 | Sync state kept with the index: restarts continue where the last sync stopped | ✅ |
-| OpenSearch keyword store, reranking, streaming answers, SSO | 🚧 planned |
+| **Authentication**: OIDC tokens, client credentials, admin-only source management (`auth.mode: secured`) | ✅ |
+| OpenSearch keyword store, reranking, streaming answers, web login ([#12](https://github.com/iimranahmed/OpenRAG/issues/12)) | 🚧 planned |
 
-> In dev mode the caller's identity comes from the `X-OpenRAG-User` / `X-OpenRAG-Groups`
-> headers.
-> **Do not expose this to untrusted networks.**
+> The example config uses `auth.mode: dev`: the caller's identity comes from the
+> `X-OpenRAG-User` / `X-OpenRAG-Groups` headers, unverified. **Do not expose it to other
+> people;** use `auth.mode: secured` ([Authentication](#authentication)).
 
 ---
 
@@ -367,6 +370,9 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 OpenRAG is configured via environment variables and a `openrag.yaml` file.
 
 ```yaml
+auth:
+  mode: dev                      # required; see Authentication
+
 llm:
   provider: anthropic            # anthropic | openai | azure | bedrock | ollama | vllm
   model: claude-sonnet-5-5
@@ -443,8 +449,7 @@ sources:
 ```
 
 - `public` must be `true` or `false`; `users` and `groups` are lists of names, matched
-  exactly against the caller's identity (dev mode: the `X-OpenRAG-User` and
-  `X-OpenRAG-Groups` headers).
+  exactly against the caller's identity (see [Authentication](#authentication)).
 - Access that grants no one is an error.
 - Removing a source from `openrag.yaml` does not yet remove what was already indexed
   from it: those chunks stay searchable under their old access until deleted
@@ -512,6 +517,115 @@ operator action (it will be limited to operators once real authentication lands,
 
 ---
 
+## Authentication
+
+Every API call except `GET /v1/health` runs as a caller, and search results, answers and
+documents are filtered by that caller's identity. `auth.mode` in `openrag.yaml` says how
+the caller is identified. It is required: without it the API refuses to start.
+
+| Mode | Who the caller is | Use for |
+|---|---|---|
+| `dev` | Whatever the `X-OpenRAG-User` / `X-OpenRAG-Groups` headers say. **Not verified**; everyone is an administrator. A warning is logged at startup and `/v1/health` shows `"auth": "dev"`. | Your own machine only |
+| `secured` | Proven by `Authorization: Bearer <token-or-client-secret>`; the `X-OpenRAG-*` headers are ignored | Anything other people can reach |
+
+```yaml
+auth:
+  mode: dev        # local development
+```
+
+### Secured mode with an OpenID Connect provider
+
+Callers send an access or ID token from your identity provider. OpenRAG checks its
+signature with the provider's public keys (fetched from the provider when first needed
+and cached), the issuer, the audience and the expiry. It never calls the provider per
+request and never needs the provider to start.
+
+```yaml
+auth:
+  mode: secured
+  oidc:
+    issuer: https://login.example.com/realms/acme   # exactly the token's "iss"
+    audience: openrag                                # must be in the token's "aud"
+  admin_group: openrag-admins      # may sync and list sources
+  group_map:                       # provider group name → name used in source access
+    "Payments Team": payments
+```
+
+| Provider | `issuer` | Notes |
+|---|---|---|
+| Keycloak | `https://<host>/realms/<realm>` | Add an audience mapper for `openrag` and a "Group Membership" mapper named `groups` with "Full group path" off. Users' emails must be marked verified. |
+| Okta | `https://<org>.okta.com/oauth2/<server-id>` | Add a `groups` claim, and the email with `email_verified`, to the authorization server's access tokens, or send ID tokens (`audience` = client ID), which carry both. |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Set `user_claim: upn` and `verified_claim: null` (Entra's `email` is not verified). Groups arrive as object IDs: map them with `group_map`. |
+| Google | `https://accounts.google.com` | ID tokens; `audience` is your OAuth client ID. Google sends no groups. |
+
+**The user name** is the token's `email` claim, lower-cased, used only when
+`email_verified` is exactly `true`: in some providers people can set their own email, and
+an unverified one would let them pose as someone else. A caller without a verified user
+name still sees public content and their groups' content. To use another claim set
+`user_claim` (and `verified_claim`, or `null` for a claim the provider guarantees, such
+as Entra's `upn`).
+
+**Groups** come only from the token's `groups` claim (`groups_claim` to rename it), then
+`group_map` renames them; unmapped names are used as they are. If a user is in too many
+groups the provider may leave them out of the token ("overage"): that caller then gets
+no groups and a warning is logged. Ask the provider to send only the groups OpenRAG uses.
+
+If the provider's keys can't be fetched, requests get 503 with `Retry-After: 30`; a token
+is never accepted unchecked. Other settings, with defaults: `jwks_url` (skip discovery),
+`algorithms` (`[RS256, PS256, ES256]`; `none` and `HS*` are never accepted),
+`leeway_seconds` (60), `cache_seconds` (3600), `refresh_min_seconds` (60).
+
+### Secured mode with client credentials
+
+For applications (a support bot, a scheduled job) without a provider token:
+
+```yaml
+auth:
+  mode: secured
+  clients:
+    - name: support-bot
+      secret_ref: OPENRAG_CLIENT_SUPPORT_BOT   # the variable holding the secret
+      groups: [support]
+    - name: nightly-sync
+      secret_ref: OPENRAG_CLIENT_NIGHTLY_SYNC
+      admin: true
+```
+
+Put the secrets in the environment or `.env` (at least 32 characters, e.g.
+`openssl rand -base64 48`), and send one as `Authorization: Bearer <secret>`. The client
+is identified as `client:<name>` with the listed groups. To revoke a client, remove it or
+change its secret and restart. `oidc` and `clients` can be used together.
+
+### Administrators
+
+`POST /v1/sources/{name}/sync` and `GET /v1/sources` need an administrator: a member of
+`admin_group` (after `group_map`) or a client with `admin: true`. Others get 403; with
+neither configured, nobody can use them over the API (the CLI still works).
+
+### Responses
+
+| Status | Meaning |
+|---|---|
+| 401 | No credentials, or they were refused. `detail` says why (e.g. `Token expired`, `Wrong token audience`, `Unknown client credential`); the `WWW-Authenticate` header says the same. |
+| 403 | `Administrator access required` |
+| 503 | The identity provider's keys can't be fetched right now; retry after 30 s. |
+
+Tokens and secrets are never logged or returned. Details: [ADR 0014](docs/adr/0014-authenticate-api-callers.md), [spec 017](specs/017-real-authentication/spec.md).
+
+### Upgrading from a version without `auth`
+
+The API no longer starts without an `auth` section; it tells you so. Add this to your
+`openrag.yaml` (in Docker, the one next to the Makefile) to keep the previous behaviour:
+
+```yaml
+auth:
+  mode: dev
+```
+
+Then switch to `mode: secured` before anyone else can reach the server.
+
+---
+
 ## API Overview
 
 | Method | Endpoint | Description |
@@ -524,7 +638,10 @@ operator action (it will be limited to operators once real authentication lands,
 | `DELETE` | `/v1/sources/{id}` | Remove a source and its indexed data |
 | `GET` | `/v1/documents/{id}` | Fetch a document and its chunks (the caller's visible chunks; 404 if unknown or hidden) |
 | `POST` | `/v1/feedback` | Submit answer feedback (👍 / 👎, corrections) |
-| `GET` | `/v1/health` | Health check |
+| `GET` | `/v1/health` | Health check (no credentials needed; reports the `auth` mode) |
+
+Every endpoint except `/v1/health` needs a caller ([Authentication](#authentication));
+listing and syncing sources need an administrator.
 
 ### Asking questions (`/v1/query`)
 

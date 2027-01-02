@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
+from config_helpers import dev_config
 
 from openrag.core.models import ACL, Chunk, Principal
 from openrag.embeddings import HashEmbedder
@@ -299,7 +300,6 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
     from openrag.core.config import (
         AccessConfig,
         EmbeddingConfig,
-        OpenRAGConfig,
         SourceConfig,
         StoreConfig,
     )
@@ -307,7 +307,7 @@ def test_api_end_to_end_with_pgvector(docs_dir) -> None:  # type: ignore[no-unty
 
     assert PG_URL
     table = f"test_api_{uuid.uuid4().hex[:8]}"
-    cfg = OpenRAGConfig(
+    cfg = dev_config(
         embeddings=EmbeddingConfig(dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
@@ -1033,7 +1033,6 @@ def test_failed_resync_leaves_indexed_rows_untouched(tmp_path) -> None:  # type:
     from openrag.core.config import (
         AccessConfig,
         EmbeddingConfig,
-        OpenRAGConfig,
         SourceConfig,
         StoreConfig,
     )
@@ -1045,7 +1044,7 @@ def test_failed_resync_leaves_indexed_rows_untouched(tmp_path) -> None:  # type:
     (folder / "a.md").write_text("# A\n\nalpha reconciliation")
     (folder / "b.md").write_text("# B\n\nbeta reconciliation")
     table = f"test_fail_{uuid.uuid4().hex[:8]}"
-    cfg = OpenRAGConfig(
+    cfg = dev_config(
         embeddings=EmbeddingConfig(dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
@@ -1120,7 +1119,6 @@ def test_query_end_to_end_on_pgvector_respects_permissions(two_sources) -> None:
     from openrag.core.config import (
         AccessConfig,
         EmbeddingConfig,
-        OpenRAGConfig,
         SourceConfig,
         StoreConfig,
     )
@@ -1129,7 +1127,7 @@ def test_query_end_to_end_on_pgvector_respects_permissions(two_sources) -> None:
     assert PG_URL
     restricted, public = two_sources
     table = f"test_query_{uuid.uuid4().hex[:8]}"
-    cfg = OpenRAGConfig(
+    cfg = dev_config(
         embeddings=EmbeddingConfig(dimensions=64),
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type="postgres"),
@@ -1278,3 +1276,61 @@ async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
     finally:
         await drop(table)
         await drop(state_table)
+
+
+@pytest.mark.parametrize("mode", ["vector", "keyword", "hybrid"])
+async def test_caller_without_a_user_name_sees_public_and_group_rows_only(store, mode) -> None:  # type: ignore[no-untyped-def]
+    """Spec 017: Principal.user_id None matches no acl_users entry in SQL (NULL = ANY → NULL)."""
+    await store.upsert(
+        [
+            chunk("pub", "d1", "retry policy public", ACL(public=True)),
+            chunk("grp", "d2", "retry policy payments", ACL(groups={"payments"})),
+            chunk("usr", "d3", "retry policy alice", ACL(users={"alice"})),
+            chunk("emp", "d4", "retry policy empty user", ACL(users={""})),
+        ]
+    )
+    searcher = _searchers(store)[mode]
+    hits = await searcher.search("retry policy", Principal(user_id=None, groups={"payments"}), 10)
+    assert {h.chunk.id for h in hits} == {"pub", "grp"}
+    hits = await searcher.search("retry policy", Principal(user_id=None), 10)
+    assert {h.chunk.id for h in hits} == {"pub"}
+    assert await store.document_chunks("d3", Principal(user_id=None)) == []
+
+
+@pytest.mark.parametrize("mode", ["vector", "keyword", "hybrid"])
+async def test_token_identities_see_exactly_their_documents(store, mode) -> None:  # type: ignore[no-untyped-def]
+    """Spec 017 SC-003: identities built from token claims, against real Postgres."""
+    from openrag.auth.identity import principal_from_claims
+    from openrag.core.config import AuthConfig
+
+    auth = AuthConfig.model_validate(
+        {
+            "mode": "secured",
+            "oidc": {"issuer": "https://login.example.test", "audience": "openrag"},
+            "group_map": {"Payments Team": "payments"},
+        }
+    )
+    await store.upsert(
+        [
+            chunk("user", "d-user", "quarterly notes alice", ACL(users={"alice@acme.test"})),
+            chunk("group", "d-group", "quarterly notes payments", ACL(groups={"payments"})),
+            chunk("pub", "d-pub", "quarterly notes everyone", ACL(public=True)),
+        ]
+    )
+    cases = [
+        ({"email": "Alice@Acme.test", "email_verified": True}, {"user", "pub"}),
+        (
+            {"email": "bob@acme.test", "email_verified": True, "groups": ["Payments Team"]},
+            {"group", "pub"},
+        ),
+        (
+            {"email": "alice@acme.test", "email_verified": False, "groups": ["payments"]},
+            {"group", "pub"},
+        ),
+        ({}, {"pub"}),
+    ]
+    searcher = _searchers(store)[mode]
+    for claims, expected in cases:
+        who = principal_from_claims({"sub": "s", **claims}, auth)
+        hits = await searcher.search("quarterly notes", who, 10)
+        assert {h.chunk.id for h in hits} == expected, claims
