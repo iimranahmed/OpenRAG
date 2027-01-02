@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: ruff format --check src tests
-      - run: mypy src
+      - run: ruff check src tests benchmarks
+      - run: ruff format --check src tests benchmarks
+      - run: mypy src benchmarks
       - run: pytest -q

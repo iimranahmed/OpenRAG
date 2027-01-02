@@ -126,6 +126,146 @@ _COLUMNS = """id, document_id, position, parent_id, content, metadata, entities,
 # Postgres truncates identifiers to 63 bytes. The longest derived name is
 # "<table>_embedding_hnsw_idx" (20 extra bytes), so a 40-byte limit keeps every derived
 # trigger/index name intact. All names are quoted, so any characters are fine.
+# Keyword search candidates (spec 015, #15). Scoring every row that shares a common
+# word with the question made search time grow with the table, so candidates come in
+# tiers, each used only while the earlier ones give fewer than top_k rows:
+#   1. rows with a rare question word (through the GIN index, all of them);
+#   2. rows with every common question word;
+#   3. rows with the two least frequent common words (questions with three or more);
+#   4. rows with any common word.
+# Tiers 2-4 stop after _KEYWORD_POOL visible rows (or top_k, if larger), each through the
+# index or by a capped scan depending on how common its words are (_capped_tier). A
+# caller who can see no more than _KEYWORD_POOL rows in all skips the tiers: those rows
+# are matched directly, in one pass. Rows with
+# a rare word rank first, so chunks matching only common words cannot crowd them out
+# (FR-003); within that, candidates are ranked with all the question words, as before.
+# A word is common when the planner statistics for the tsv column
+# (pg_stats.most_common_elems, kept up to date by ANALYZE) say at least
+# _COMMON_LEXEME_FREQUENCY of rows contain it; without statistics every word is rare and
+# search behaves exactly as before. Values chosen by the benchmark in
+# benchmarks/keyword_search.py (research R3/R4 of spec 015).
+_COMMON_LEXEME_FREQUENCY = 0.01
+_KEYWORD_POOL = 250
+
+_INDEX_SHARE = 0.5
+
+
+def _capped_tier(name: str, query: str, share: str, gate: str) -> str:
+    """One capped tier, as two branches of which exactly one runs: through the GIN index
+    when the words' posting lists are short (their frequencies add up to at most
+    _INDEX_SHARE of the rows), else a scan that checks permissions first and stops at the
+    cap. ts_match_vq is the function behind @@; called directly it is not indexable, so
+    the planner cannot read a very common word's whole posting list before the LIMIT."""
+    return f"""
+{name} AS MATERIALIZED (
+    (SELECT id FROM {{table}}, q
+     WHERE {gate} AND q.{query} IS NOT NULL AND q.{share} <= {{index_share}}
+       AND tsv @@ q.{query} AND {{acl}} AND {{src}}
+     LIMIT greatest({{pool}}, %(k)s))
+    UNION ALL
+    (SELECT id FROM {{table}}, q
+     WHERE {gate} AND q.{query} IS NOT NULL AND q.{share} > {{index_share}}
+       AND CASE WHEN {{acl}} AND {{src}} THEN ts_match_vq(tsv, q.{query}) ELSE false END
+     LIMIT greatest({{pool}}, %(k)s))
+),"""
+
+
+_KEYWORD_SEARCH = (
+    """
+WITH stats AS (
+    SELECT u.e, u.f
+    FROM pg_stats s,
+         unnest(s.most_common_elems::text::text[], s.most_common_elem_freqs) AS u(e, f)
+    WHERE s.attname = 'tsv' AND s.tablename = {tname}
+      AND s.schemaname = (SELECT n.nspname FROM pg_class c
+                          JOIN pg_namespace n ON n.oid = c.relnamespace
+                          WHERE c.oid = to_regclass(quote_ident({tname})))
+),
+lx AS (
+    SELECT lexeme, coalesce((SELECT max(f) FROM stats WHERE e = lexeme), 0) AS freq
+    FROM unnest(tsvector_to_array(to_tsvector({cfg}::regconfig, %(text)s))) AS lexeme
+),
+cw AS (SELECT lexeme, freq FROM lx WHERE freq >= {common}),
+cw2 AS (SELECT lexeme, freq FROM cw ORDER BY freq, lexeme LIMIT 2),
+q AS (
+    SELECT
+        nullif(array_to_string(array(SELECT {lex} FROM lx), ' | '), '')::tsquery AS rank_q,
+        nullif(array_to_string(array(SELECT {lex} FROM lx WHERE freq < {common}), ' | '),
+               '')::tsquery AS rare_q,
+        nullif(array_to_string(array(SELECT {lex} FROM cw), ' & '), '')::tsquery AS all_q,
+        nullif(array_to_string(array(SELECT {lex} FROM cw), ' | '), '')::tsquery AS any_q,
+        CASE WHEN (SELECT count(*) FROM cw) >= 3 THEN
+            nullif(array_to_string(array(SELECT {lex} FROM cw2), ' & '), '')::tsquery
+        END AS pair_q,
+        (SELECT coalesce(sum(freq), 0) FROM cw) AS cw_share,
+        (SELECT coalesce(sum(freq), 0) FROM cw2) AS pair_share,
+        -- Rows expected to hold every common word, if the words were independent.
+        (SELECT greatest(reltuples, 0) FROM pg_class
+         WHERE oid = to_regclass(quote_ident({tname})))
+            * (SELECT exp(sum(ln(freq))) FROM cw) AS all_rows
+),
+-- Callers who can see few rows (narrow access, a small source): read at most one more
+-- visible row than the pool. If that is all there is, match within it and skip the
+-- tiers, which would each have to read the whole table to fill their cap.
+visible AS MATERIALIZED (
+    SELECT id, tsv FROM {table}
+    WHERE {acl} AND {src}
+    LIMIT greatest({pool}, %(k)s) + 1
+),
+few AS (SELECT count(*) <= greatest({pool}, %(k)s) AS yes FROM visible),
+small AS MATERIALIZED (
+    SELECT id, CASE WHEN q.rare_q IS NOT NULL AND tsv @@ q.rare_q THEN 0 ELSE 1 END AS tier
+    FROM visible, q
+    WHERE (SELECT yes FROM few) AND q.rank_q IS NOT NULL AND tsv @@ q.rank_q
+),
+rare AS MATERIALIZED (
+    SELECT id FROM {table}, q
+    WHERE NOT (SELECT yes FROM few)
+      AND q.rare_q IS NOT NULL AND tsv @@ q.rare_q AND {acl} AND {src}
+),"""
+    # A scan for every common word that is expected to find far fewer than top_k rows
+    # would read the whole table for nothing (long questions); the later tiers cover it.
+    + _capped_tier(
+        "every",
+        "all_q",
+        "cw_share",
+        "NOT (SELECT yes FROM few) AND (SELECT count(*) FROM rare) < %(k)s"
+        " AND (q.cw_share <= {index_share} OR q.all_rows >= %(k)s / 4.0)",
+    )
+    + _capped_tier(
+        "pair",
+        "pair_q",
+        "pair_share",
+        "NOT (SELECT yes FROM few)"
+        " AND (SELECT count(*) FROM (SELECT id FROM rare UNION SELECT id FROM every) AS u)"
+        " < %(k)s",
+    )
+    + _capped_tier(
+        "fill",
+        "any_q",
+        "cw_share",
+        "NOT (SELECT yes FROM few) AND (SELECT count(*) FROM (SELECT id FROM rare"
+        " UNION SELECT id FROM every UNION SELECT id FROM pair) AS u) < %(k)s",
+    )
+    + """
+candidates AS (
+    SELECT id, min(tier) AS tier FROM (
+        SELECT id, tier FROM small
+        UNION ALL SELECT id, 0 AS tier FROM rare
+        UNION ALL SELECT id, 1 FROM every
+        UNION ALL SELECT id, 1 FROM pair
+        UNION ALL SELECT id, 1 FROM fill
+    ) AS c GROUP BY id
+)
+SELECT """
+    + _COLUMNS
+    + """, ts_rank(tsv, q.rank_q, 1) AS score
+FROM {table} JOIN candidates USING (id), q
+ORDER BY candidates.tier, score DESC, id
+LIMIT %(k)s
+"""
+)
+
 _MAX_TABLE_NAME_BYTES = 40
 
 
@@ -504,34 +644,32 @@ class PgVectorStore:
         sources: Sequence[str] | None = None,
     ) -> list[ScoredChunk]:
         """Full-text search. Any query word may match (OR), so natural-language questions
-        work; chunks matching more words, or matching in their heading, rank higher."""
+        work; chunks matching more words, or matching in their heading, rank higher.
+
+        Only a bounded set of candidates is ranked (see ``_KEYWORD_SEARCH``): rows with a
+        rare question word first, then rows with all the common words, then rows with any
+        word, so a common word no longer makes search read the whole table. The caller
+        still gets ``min(top_k, visible matches)`` results."""
         if not self.keyword_search:
             raise RuntimeError("Keyword search is disabled for this store (keyword_search=False)")
-        stmt = sql.SQL(
-            """
-            WITH q AS (
-                SELECT nullif(array_to_string(array(
-                    SELECT """
-            + _TSQUERY_LEXEME
-            + """
-                    FROM unnest(tsvector_to_array(to_tsvector({cfg}::regconfig, %(text)s)))
-                         AS lexeme
-                ), ' | '), '')::tsquery AS tsq
-            )
-            SELECT """
-            + _COLUMNS
-            + """, ts_rank(tsv, q.tsq, 1) AS score
-            FROM {table}, q
-            WHERE q.tsq IS NOT NULL AND tsv @@ q.tsq AND """
-            + _ACL_CLAUSE
-            + " AND "
-            + _SOURCE_CLAUSE
-            + """
-            ORDER BY score DESC, id
-            LIMIT %(k)s
-            """
-        ).format(table=sql.Identifier(self.table), cfg=sql.Literal(self.text_search_config))
-        return await self._fetch(stmt, {"text": query}, principal, top_k, "pg_fts", sources)
+        return await self._fetch(
+            self.keyword_statement(), {"text": query}, principal, top_k, "pg_fts", sources
+        )
+
+    def keyword_statement(self) -> sql.Composed:
+        """The keyword search statement (parameters: text, user, groups, sources, k), for
+        ``search_keyword`` and for EXPLAIN in the benchmark."""
+        return sql.SQL(_KEYWORD_SEARCH).format(
+            table=sql.Identifier(self.table),
+            tname=sql.Literal(self.table),
+            cfg=sql.Literal(self.text_search_config),
+            lex=sql.SQL(_TSQUERY_LEXEME),
+            acl=sql.SQL(_ACL_CLAUSE),
+            src=sql.SQL(_SOURCE_CLAUSE),
+            common=sql.Literal(_COMMON_LEXEME_FREQUENCY),
+            pool=sql.Literal(_KEYWORD_POOL),
+            index_share=sql.Literal(_INDEX_SHARE),
+        )
 
     def keyword_searcher(self) -> PgKeywordSearcher:
         """A searcher that runs ``search_keyword``, for use in a HybridRetriever."""

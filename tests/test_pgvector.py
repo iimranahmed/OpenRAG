@@ -1278,3 +1278,200 @@ async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
     finally:
         await drop(table)
         await drop(state_table)
+
+
+# -- Keyword search on large tables (spec 015, #15) ----------------------------------
+# Whether a word is "common" comes from the planner statistics for the tsv column, so
+# these tests ANALYZE their table. The candidate pool is shrunk so a few hundred rows
+# exercise the caps.
+
+
+def kw_chunk(
+    cid: str, text: str, acl: ACL | None = None, doc: str = "docs:d", heading: str = ""
+) -> Chunk:
+    return Chunk(
+        id=cid,
+        document_id=doc,
+        position=0,
+        content=text,
+        acl=acl or ACL(public=True),
+        metadata={"breadcrumb": heading} if heading else {},
+    )
+
+
+async def analyze(store) -> None:  # type: ignore[no-untyped-def]
+    from psycopg import AsyncConnection, sql
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        await conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(store.table)))
+
+
+def ids_of(hits) -> list[str]:  # type: ignore[no-untyped-def]
+    return [h.chunk.id for h in hits]
+
+
+async def test_rare_word_rows_win_over_common_word_repeats(store) -> None:  # type: ignore[no-untyped-def]
+    # "service" is in every row, many times in the fillers; "zebra" only in three rows.
+    filler = [kw_chunk(f"f{i:03d}", "service " * 20 + f"filler{i}") for i in range(600)]
+    rare = [kw_chunk(f"z{i}", f"service zebra note{i}") for i in range(3)]
+    await store.upsert(filler + rare)
+    await analyze(store)
+    who = Principal(user_id="x")
+
+    hits = await store.search_keyword("service zebra", who, 3)
+    assert sorted(ids_of(hits)) == ["z0", "z1", "z2"]  # K4, K6a
+    # With room for more, the rare-word rows still come first, then common-word rows.
+    hits = await store.search_keyword("service zebra", who, 10)
+    assert sorted(ids_of(hits)[:3]) == ["z0", "z1", "z2"] and len(hits) == 10  # K3, K5
+
+
+async def test_common_word_only_question_returns_rows_with_every_word(  # type: ignore[no-untyped-def]
+    store, monkeypatch
+) -> None:
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    rows = [kw_chunk("zz-heading", "alpha beta tail", heading="Alpha beta")]
+    rows += [kw_chunk(f"r{i:03d}", f"alpha beta extra{i}") for i in range(150)]
+    rows += [kw_chunk(f"a{i:03d}", f"alpha only{i}") for i in range(100)]
+    await store.upsert(rows)
+    await analyze(store)
+
+    hits = await store.search_keyword("alpha beta", Principal(user_id="x"), 10)
+    assert len(hits) == 10  # spec US1 scenario 3
+    assert all({"alpha", "beta"} <= set(h.chunk.content.split()) for h in hits)  # K6b
+    # Among the candidates, a heading match still ranks first (FR-002).
+    assert ids_of(hits)[0] == "zz-heading"
+
+
+async def test_never_analysed_table_behaves_like_the_or_query(store) -> None:  # type: ignore[no-untyped-def]
+    from psycopg import AsyncConnection, sql
+
+    from benchmarks.keyword_search import BASELINE_SQL
+
+    assert PG_URL
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        await conn.execute(
+            sql.SQL("ALTER TABLE {} SET (autovacuum_enabled = false)").format(
+                sql.Identifier(store.table)
+            )
+        )
+    rows = [kw_chunk(f"r{i:03d}", "service " * (i % 5 + 1) + f"word{i % 7}") for i in range(120)]
+    await store.upsert(rows)
+    who = Principal(user_id="x")
+    text = "service word3"
+    hits = await store.search_keyword(text, who, 15)
+    params = {"text": text, "user": "x", "groups": [], "sources": None, "k": 15}
+    stmt = sql.SQL(BASELINE_SQL).format(
+        table=sql.Identifier(store.table), cfg=sql.Literal(store.text_search_config)
+    )
+    async with await AsyncConnection.connect(PG_URL, autocommit=True) as conn:
+        expected = [r[0] for r in await (await conn.execute(stmt, params)).fetchall()]
+    assert ids_of(hits) == expected
+
+
+async def test_narrow_access_still_gets_every_visible_match(  # type: ignore[no-untyped-def]
+    store, monkeypatch
+) -> None:
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    hidden = [kw_chunk(f"h{i:03d}", "service request", ACL(groups={"other"})) for i in range(300)]
+    hidden += [kw_chunk(f"z{i}", "service zebra", ACL(groups={"other"})) for i in range(5)]
+    mine = [kw_chunk(f"m{i:02d}", f"service note{i}", ACL(groups={"few"})) for i in range(30)]
+    await store.upsert(hidden + mine)
+    await analyze(store)
+    few = Principal(user_id="nora", groups={"few"})
+
+    # "zebra" (rare) is only in hidden rows; the user still gets min(k, visible matches).
+    hits = await store.search_keyword("service zebra", few, 10)
+    assert len(hits) == 10 and all(h.chunk.id.startswith("m") for h in hits)  # K2, K3
+    hits = await store.search_keyword("service zebra", few, 50)
+    assert sorted(ids_of(hits)) == sorted(c.id for c in mine)
+    # Nobody who sees nothing gets nothing, and no hidden row.
+    assert await store.search_keyword("service zebra", Principal(user_id="zed"), 10) == []
+
+
+async def test_small_source_filter_gets_its_matches(store, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    rows = [kw_chunk(f"d{i:03d}", "service request", doc=f"docs:{i}") for i in range(300)]
+    rows += [kw_chunk(f"t{i}", f"service tiny{i}", doc=f"tiny:{i}") for i in range(5)]
+    await store.upsert(rows)
+    await analyze(store)
+
+    hits = await store.search_keyword("service request", Principal(user_id="x"), 10, ["tiny"])
+    assert sorted(ids_of(hits)) == [f"t{i}" for i in range(5)]  # K2, K3
+
+
+async def test_ranking_prefers_more_words_and_headings(store) -> None:  # type: ignore[no-untyped-def]
+    await store.upsert(
+        [
+            kw_chunk("three", "alpha beta gamma"),
+            kw_chunk("two", "alpha beta"),
+            kw_chunk("one", "alpha"),
+            kw_chunk("head", "filler text", heading="alpha"),
+            kw_chunk("tie-b", "beta delta"),
+            kw_chunk("tie-a", "beta delta"),
+        ]
+        + [kw_chunk(f"n{i:03d}", f"unrelated{i}") for i in range(100)]
+    )
+    await analyze(store)
+    who = Principal(user_id="x")
+    ids = ids_of(await store.search_keyword("alpha beta gamma", who, 10))
+    assert ids.index("three") < ids.index("two") < ids.index("one")  # K5
+    assert ids.index("head") < ids.index("one")  # heading (weight A) over body
+    ties = ids_of(await store.search_keyword("delta", who, 10))
+    assert ties == ["tie-a", "tie-b"]  # equal scores come back in id order
+    assert await store.search_keyword("the and of", who, 10) == []  # K1
+
+
+async def test_rare_word_rows_rank_above_rows_with_several_common_words(store) -> None:  # type: ignore[no-untyped-def]
+    # FR-003: fillers match three common words, the zebra rows only the rare one; without
+    # IDF, ts_rank alone would put the fillers first.
+    # 3 of 603 rows: "zebra" is below the 1% common cutoff.
+    filler = [kw_chunk(f"f{i:03d}", f"service request account filler{i}") for i in range(600)]
+    rare = [kw_chunk(f"z{i}", f"zebra note{i}") for i in range(3)]
+    await store.upsert(filler + rare)
+    await analyze(store)
+    hits = await store.search_keyword("service request account zebra", Principal(user_id="x"), 10)
+    assert sorted(ids_of(hits)[:3]) == ["z0", "z1", "z2"]
+    assert len(hits) == 10
+
+
+async def test_long_common_question_prefers_rows_with_its_least_common_words(  # type: ignore[no-untyped-def]
+    store, monkeypatch
+) -> None:
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    # All five words are common; no row has all of them. Rows with the two least common
+    # ("delta", "omega") must be found even though 300 rows have the most common ones.
+    rows = [kw_chunk(f"a{i:03d}", f"alpha beta gamma pad{i}") for i in range(300)]
+    rows += [kw_chunk(f"d{i:02d}", f"delta omega pad{i}") for i in range(12)]
+    rows += [kw_chunk(f"p{i:03d}", f"delta pad{i}") for i in range(10)]
+    rows += [kw_chunk(f"q{i:03d}", f"omega pad{i}") for i in range(10)]
+    await store.upsert(rows)
+    await analyze(store)
+    hits = await store.search_keyword("alpha beta gamma delta omega", Principal(user_id="x"), 10)
+    assert len(hits) == 10
+    assert {f"d{i:02d}" for i in range(12)} & set(ids_of(hits))
+
+
+async def test_rows_found_by_two_tiers_count_once(store, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import openrag.indexing.pgvector as pgv
+
+    monkeypatch.setattr(pgv, "_KEYWORD_POOL", 20)
+    # 6 rows have the rare word and both common words (found by the rare tier and the
+    # every-word tier); 600 rows have one common word. With k=10 the fill tier must still
+    # run, because only 6 distinct rows were found before it.
+    rows = [kw_chunk(f"b{i}", f"zebra alpha beta both{i}") for i in range(6)]
+    rows += [kw_chunk(f"a{i:03d}", f"alpha pad{i}") for i in range(300)]
+    rows += [kw_chunk(f"c{i:03d}", f"beta pad{i}") for i in range(300)]
+    await store.upsert(rows)
+    await analyze(store)
+    hits = await store.search_keyword("alpha beta zebra", Principal(user_id="x"), 10)
+    assert len(hits) == 10  # K3
+    assert sorted(ids_of(hits)[:6]) == [f"b{i}" for i in range(6)]
