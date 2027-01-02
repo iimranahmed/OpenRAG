@@ -20,4 +20,6 @@ Created with the chunk table (reset if left over), or on its own when missing ne
 existing chunk table. Not altered at startup otherwise (Principle IV).
 
 ## Lock (not stored)
-Advisory lock key `openrag:sync:<chunk table>:<source>`, held for one sync (R4).
+Advisory lock key `openrag:sync:<chunk table>:<source>`, held for one sync (R4), on its
+own connection with `idle_session_timeout` off and TCP keepalives on, since it sits idle
+until the save (#53).

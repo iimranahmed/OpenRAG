@@ -117,6 +117,11 @@ class SyncInterrupted(RuntimeError):
     the index was rebuilt meanwhile. The previous position stays; run the sync again."""
 
 
+class SyncLockUnavailable(RuntimeError):
+    """The lock couldn't be taken because the database refused a connection. The sync
+    didn't start and the stored state is unchanged (#53)."""
+
+
 class SyncLease(Protocol):
     """One sync's hold on a source. Saving goes through it, so a sync that lost its
     lock, or whose index was rebuilt, can't overwrite newer state."""
@@ -137,5 +142,6 @@ class SyncStateStore(Protocol):
     async def all(self) -> dict[str, SyncState]: ...
 
     def lock(self, source: str) -> AbstractAsyncContextManager[SyncLease]:
-        """Held for one sync; raises :class:`SyncInProgress` if the source is locked."""
+        """Held for one sync; raises :class:`SyncInProgress` if the source is locked,
+        :class:`SyncLockUnavailable` if the lock can't be taken at all."""
         ...

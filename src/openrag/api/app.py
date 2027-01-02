@@ -24,6 +24,7 @@ from openrag.core.interfaces import (
     LLM,
     SyncInProgress,
     SyncInterrupted,
+    SyncLockUnavailable,
     SyncState,
     SyncStateStore,
 )
@@ -195,7 +196,7 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             raise HTTPException(409, str(exc)) from None
         except SyncInProgress as exc:  # 423, not 409: callers can tell it from the above
             raise HTTPException(423, f"A sync of source '{name}' is already in progress") from exc
-        except SyncInterrupted as exc:
+        except (SyncInterrupted, SyncLockUnavailable) as exc:
             raise HTTPException(503, str(exc)) from None
         return result
 

@@ -24,4 +24,7 @@ Each item gains `last_sync` (null when never synced, or when the index was rebui
 - **New `503 Service Unavailable`** when the sync ran but its position couldn't be saved
   safely: its lock's database connection was lost, or the index was rebuilt meanwhile.
   The previous position stays; run the sync again.
+- **`503 Service Unavailable`** also when the database refused the connection the lock
+  needs (most often `max_connections`, #53): the sync doesn't start, and the message
+  names what to check (`max_connections`, syncs running at once).
 - On any error (4xx/5xx) the stored position and `last_sync` are unchanged.

@@ -204,3 +204,51 @@ async def test_rebuilt_index_during_a_sync_stops_the_save(pg_store: object) -> N
         with pytest.raises(SyncInterrupted, match="rebuilt"):
             await lease.save(SyncState(source="docs", cursor="stale"))
     assert await states.get("docs") is None
+
+
+# --- #53: follow-ups from the review of #36
+
+
+def with_options(url: str, options: str) -> str:
+    from urllib.parse import quote
+
+    return f"{url}{'&' if '?' in url else '?'}options={quote(options)}"
+
+
+@pytest.mark.integration
+async def test_idle_session_timeout_does_not_drop_the_lock(pg_store: object) -> None:
+    """#53 item 1: the lock's connection sits idle for the whole sync; a server that
+    drops idle sessions must not take the lock (and the save) with it.
+
+    The timeout is a session default given at connect time. A SET on the session wins
+    over it exactly as over postgresql.conf or ALTER ROLE, without changing the shared
+    test server for everyone else.
+    """
+    assert PG_URL
+    pg_store.dsn = with_options(PG_URL, "-c idle_session_timeout=1s")  # type: ignore[attr-defined]
+    states = pg_store.sync_state()  # type: ignore[attr-defined]
+    async with states.lock("docs") as lease:
+        await asyncio.sleep(2.5)  # a sync longer than the timeout
+        await lease.save(SyncState(source="docs", cursor="after-a-long-sync"))
+        params = lease._conn.info.get_parameters()
+        assert params.get("keepalives") == "1"  # a network hop can't drop it silently
+    got = await states.get("docs")
+    assert got is not None and got.cursor == "after-a-long-sync"
+
+
+@pytest.mark.integration
+async def test_refused_lock_connection_is_reported_and_keeps_state(pg_store: object) -> None:
+    """#53 item 2: no connection for the lock (e.g. max_connections reached) means the
+    sync doesn't start, the error says what to check, and the stored state stays."""
+    from openrag.core.interfaces import SyncLockUnavailable
+
+    states = pg_store.sync_state()  # type: ignore[attr-defined]
+    async with states.lock("docs") as lease:
+        await lease.save(SyncState(source="docs", cursor="kept"))
+    pg_store.dsn = "postgresql://postgres@127.0.0.1:1/postgres?connect_timeout=2"  # type: ignore[attr-defined]
+    with pytest.raises(SyncLockUnavailable, match="max_connections") as refused:
+        async with states.lock("docs"):
+            pytest.fail("the sync must not start without its lock")
+    assert "'docs'" in str(refused.value)
+    got = await states.get("docs")
+    assert got is not None and got.cursor == "kept"
