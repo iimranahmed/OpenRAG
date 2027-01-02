@@ -51,7 +51,7 @@ each implementation task.
 ## Phase 4: Polish
 
 - [X] T008 [P] README: note the page at `/` (dev-mode identity; point at `/docs` too)
-- [X] T009 Final gate: `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `pytest -q`; commit, open PR with `Closes #12` and "first slice" note
+- [X] T009 Final gate: `ruff check src tests`, `ruff format --check src tests`, `mypy src`, `pytest -q`; commit, open PR with `Part of #12` and "first slice" note
 
 ---
 

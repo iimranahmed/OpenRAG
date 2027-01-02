@@ -101,7 +101,7 @@ SEARCH_PAGE_HTML = """<!doctype html>
       snip.className = "snippet";
       snip.textContent = snippetOf(chunk.content);
       item.appendChild(snip);
-      if (md.url && /^(https?|file):/i.test(String(md.url))) {
+      if (md.url && /^https?:/i.test(String(md.url))) {
         var link = document.createElement("a");
         link.href = String(md.url);
         link.textContent = "open document";

@@ -39,7 +39,7 @@ text (no innerHTML); empty and error states explicit; dev identity only (documen
 | III. Test-First, Against Real Dependencies | Tests first with the real FastAPI app (TestClient). | ✅ |
 | IV. Check-Only Startup | No schema or startup change. | ✅ |
 | V. Simplicity and Honesty | One small HTML page, no framework; explicit empty and error states. | ✅ |
-| Workflow | Feature-level; no ADR. PR closes #12 (first slice; chat/source-management/Next.js stay open). | ✅ |
+| Workflow | Feature-level; no ADR. PR is Part of #12 (first slice; chat/source-management/Next.js stay open). | ✅ |
 
 **Gate result: PASS.** **Post-design re-check: PASS.**
 

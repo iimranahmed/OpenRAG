@@ -789,5 +789,8 @@ def test_search_page_only_calls_the_search_endpoint() -> None:
     with TestClient(create_app(OpenRAGConfig())) as c:
         html = c.get("/").text
         assert html.count("/v1/") == html.count("/v1/search")
+        # only http(s) links: a file:// URL from a files source is blocked by browsers
+        assert "/^(https?|file):/i" not in html
+        assert "/^https?:/i" in html
         # no client-side ACL logic or privileged path in the page
         assert "acl" not in html.lower()
