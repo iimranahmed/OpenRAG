@@ -25,9 +25,9 @@ and that the report leaks no access values or fingerprints.
 ## Phase 2: Foundational (blocks all stories)
 
 - [ ] T002 [P] Write unit tests in tests/test_pipeline_settings.py for `settings_applied(source, state)` per data-model.md "Applied status" (inputs `SyncState.settings`): `None` state → False; state with `settings=None` → False; state saved with `source_settings(source)` → True; same state after the source's `access` changed → False; after `options` (e.g. `include`) changed → False; after only `auth.secret_ref` or `sync` changed → True (holds with and without PR #51)
-- [ ] T003 [P] Write unit tests in tests/test_pipeline_settings.py for `unapplied_sources(sources, states)`: returns, in configuration order, each configured source that isn't applied paired with its stored `SyncState` (or None); applied sources and stored states of sources no longer configured are left out
+- [ ] T003 Write unit tests in tests/test_pipeline_settings.py for `unapplied_sources(sources, states)`: returns, in configuration order, each configured source that isn't applied paired with its stored `SyncState` (or None); applied sources and stored states of sources no longer configured are left out
 - [ ] T004 Implement `settings_applied(source: SourceConfig, state: SyncState | None) -> bool` and `unapplied_sources(sources, states: Mapping[str, SyncState]) -> list[tuple[SourceConfig, SyncState | None]]` in src/openrag/worker/pipeline.py, next to `source_settings` (research R1, R2)
-- [ ] T005 In `sync_source` in src/openrag/api/app.py, replace the inline `previous.settings == settings` comparison with `settings_applied(source, previous)` when choosing `since` (research R1); existing tests in tests/test_api.py (full sync after an access or `include` change, incremental otherwise) must stay green unchanged
+- [ ] T005 In `sync_source` in src/openrag/api/app.py, replace the inline `previous.settings == settings` comparison with `settings_applied(source, previous)` when choosing `since` (research R1); existing tests in tests/test_api.py must stay green unchanged, in particular `test_access_change_after_restart_applies_to_unchanged_files` (Principle I: a changed access still forces a full re-sync)
 
 **Checkpoint**: T002-T003 pass; the existing suite is green.
 
@@ -42,7 +42,7 @@ and that the report leaks no access values or fingerprints.
 ### Tests for User Story 1 (write first, must fail)
 
 - [ ] T006 [P] [US1] Write unit tests in tests/test_pipeline_settings.py for `unapplied_warning(source, state) -> str` against contracts/sources-api.md "Startup log": "changed since its last sync at <synced_at ISO>" wording for a state with other settings; "no sync is recorded" wording for None; "(including access)" and "the old access" only when `source.access` is set; both end with `Sync it: POST /v1/sources/<name>/sync`; the text never contains the stored or current fingerprint, nor any configured user or group name (FR-005)
-- [ ] T007 [US1] Write startup-log tests in tests/test_api.py, parametrised over `memory` and `pgvector` (pgvector marked `needs_pg`), using `caplog` on logger `openrag.api.app` at WARNING and the existing `files_source` / `pg_app` helpers: (a) pgvector: sync `ledger` public, start a new app with `access` restricted to group `payments` → exactly one warning naming `ledger` with the "changed since" wording (US1.1); sync it, start again → no warning for `ledger` (US1.2); (b) both backends: a never-synced source → one "no sync is recorded" warning (US1.3); (c) pgvector: every source synced with current settings → no such warnings (US1.4); (d) pgvector: only `include` changed → a warning without "(including access)"
+- [ ] T007 [US1] Write startup-log tests in tests/test_api.py, parametrised over `memory` and `pgvector` (pgvector marked `needs_pg`), using `caplog` on logger `openrag.api.app` at WARNING and the existing `files_source` / `pg_app` helpers: (a) pgvector: sync `ledger` public, start a new app with `access` restricted to group `payments` → exactly one warning naming `ledger` with the "changed since" wording (US1.1); sync it, start again → no warning for `ledger` (US1.2); (b) both backends: a never-synced source → one "no sync is recorded" warning (US1.3); (c) pgvector: every source synced with current settings → no such warnings (US1.4); (d) pgvector: only `include` changed → a warning without "(including access)"; (e) pgvector, the issue's upgrade case: sync a source, drop only the `<table>_sync_state` table (chunks stay), start again → a "no sync is recorded" warning for it and `settings_applied: false` once US2 is in (US1.3)
 - [ ] T008 [US1] Write a test in tests/test_api.py (pgvector) that startup with a not-applied source changes nothing: the sync-state row (`SyncState.settings`, `SyncState.synced_at`, cursor) and search results for a member and a non-member are the same before and after the restart (FR-006, FR-007)
 
 ### Implementation for User Story 1
@@ -90,7 +90,7 @@ and that the report leaks no access values or fingerprints.
 
 ## Parallel Examples
 
-- Phase 2: T002 and T003 (same new file, written together) in parallel with nothing else pending.
+- Phase 2: T002 and T003 share a new file: write them together; T002 is [P] only against T005's preparation.
 - US1: T006 (tests/test_pipeline_settings.py) in parallel with T007 (tests/test_api.py).
 - Polish: T014 and T015.
 
