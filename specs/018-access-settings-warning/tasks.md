@@ -18,16 +18,16 @@ and that the report leaks no access values or fingerprints.
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm the baseline gate on this branch (ruff, format, mypy, unit and integration tests green) before any change; no files change
+- [X] T001 Confirm the baseline gate on this branch (ruff, format, mypy, unit and integration tests green) before any change; no files change
 
 ---
 
 ## Phase 2: Foundational (blocks all stories)
 
-- [ ] T002 [P] Write unit tests in tests/test_pipeline_settings.py for `settings_applied(source, state)` per data-model.md "Applied status" (inputs `SyncState.settings`): `None` state → False; state with `settings=None` → False; state saved with `source_settings(source)` → True; same state after the source's `access` changed → False; after `options` (e.g. `include`) changed → False; after only `auth.secret_ref` or `sync` changed → True (holds with and without PR #51)
-- [ ] T003 Write unit tests in tests/test_pipeline_settings.py for `unapplied_sources(sources, states)`: returns, in configuration order, each configured source that isn't applied paired with its stored `SyncState` (or None); applied sources and stored states of sources no longer configured are left out
-- [ ] T004 Implement `settings_applied(source: SourceConfig, state: SyncState | None) -> bool` and `unapplied_sources(sources, states: Mapping[str, SyncState]) -> list[tuple[SourceConfig, SyncState | None]]` in src/openrag/worker/pipeline.py, next to `source_settings` (research R1, R2)
-- [ ] T005 In `sync_source` in src/openrag/api/app.py, replace the inline `previous.settings == settings` comparison with `settings_applied(source, previous)` when choosing `since` (research R1); existing tests in tests/test_api.py must stay green unchanged, in particular `test_access_change_after_restart_applies_to_unchanged_files` (Principle I: a changed access still forces a full re-sync)
+- [X] T002 [P] Write unit tests in tests/test_pipeline_settings.py for `settings_applied(source, state)` per data-model.md "Applied status" (inputs `SyncState.settings`): `None` state → False; state with `settings=None` → False; state saved with `source_settings(source)` → True; same state after the source's `access` changed → False; after `options` (e.g. `include`) changed → False; after only `auth.secret_ref` or `sync` changed → True (holds with and without PR #51)
+- [X] T003 Write unit tests in tests/test_pipeline_settings.py for `unapplied_sources(sources, states)`: returns, in configuration order, each configured source that isn't applied paired with its stored `SyncState` (or None); applied sources and stored states of sources no longer configured are left out
+- [X] T004 Implement `settings_applied(source: SourceConfig, state: SyncState | None) -> bool` and `unapplied_sources(sources, states: Mapping[str, SyncState]) -> list[tuple[SourceConfig, SyncState | None]]` in src/openrag/worker/pipeline.py, next to `source_settings` (research R1, R2)
+- [X] T005 In `sync_source` in src/openrag/api/app.py, replace the inline `previous.settings == settings` comparison with `settings_applied(source, previous)` when choosing `since` (research R1); existing tests in tests/test_api.py must stay green unchanged, in particular `test_access_change_after_restart_applies_to_unchanged_files` (Principle I: a changed access still forces a full re-sync)
 
 **Checkpoint**: T002-T003 pass; the existing suite is green.
 

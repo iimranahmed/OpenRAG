@@ -39,7 +39,7 @@ from openrag.generation.errors import (
 from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
 from openrag.retrieval import HybridRetriever
-from openrag.worker.pipeline import SyncResult, ingest, source_settings
+from openrag.worker.pipeline import SyncResult, ingest, settings_applied, source_settings
 
 
 class SearchRequest(BaseModel):
@@ -176,7 +176,7 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                 previous = None if full else await store.get(name)
                 # A cursor is only valid for the settings it was made with: after a change
                 # to path, include, access or OpenRAG's indexing, sync everything again.
-                since = previous.cursor if previous and previous.settings == settings else None
+                since = previous.cursor if previous and settings_applied(source, previous) else None
                 result = await ingest(connector, TextChunker(), request.app.state.writers, since)
                 # Saved only after a successful sync: a failure keeps the previous position.
                 await lease.save(
