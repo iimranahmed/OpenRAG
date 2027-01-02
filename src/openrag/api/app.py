@@ -2,7 +2,9 @@
 
 Dev-mode note: identity comes from the X-OpenRAG-User / X-OpenRAG-Groups headers; real SSO
 replaces them in Phase 2. Sync state (where each source's last sync stopped) is stored with
-the index, so it survives restarts when the index does (spec 006).
+the index, so it survives restarts when the index does (spec 006). At startup, one warning
+is logged per source whose last sync used other settings or that has no recorded sync;
+`GET /v1/sources` shows the same as `settings_applied` (spec 018).
 """
 
 from __future__ import annotations

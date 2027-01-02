@@ -75,9 +75,9 @@ and that the report leaks no access values or fingerprints.
 
 ## Phase 5: Polish & Cross-Cutting Concerns
 
-- [ ] T014 [P] Update README.md: in "Upgrading from a version without `access`" and the `GET /v1/sources` row of the API table, say that startup warns about sources whose settings aren't applied yet and that `settings_applied` shows it, and that syncing the source clears it
-- [ ] T015 [P] Update the module docstring of src/openrag/api/app.py to mention the startup check (spec 018)
-- [ ] T016 Run the full gate (`check.sh lint`, `test`, `int`) and walk through quickstart.md; record any deviation in this file
+- [X] T014 [P] Update README.md: in "Upgrading from a version without `access`" and the `GET /v1/sources` row of the API table, say that startup warns about sources whose settings aren't applied yet and that `settings_applied` shows it, and that syncing the source clears it
+- [X] T015 [P] Update the module docstring of src/openrag/api/app.py to mention the startup check (spec 018)
+- [X] T016 Run the full gate (`check.sh lint`, `test`, `int`) and walk through quickstart.md; record any deviation in this file. Done 2027-01-02: lint clean, 269 unit tests passed, integration 358 passed three runs in a row, no test tables left in public. Quickstart steps 1-4 are covered by the API tests against real pgvector (restart = a new app on the same table) rather than run by hand with `make up`. Deviation: T007 (d), see there
 
 ---
 

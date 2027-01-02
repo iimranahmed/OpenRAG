@@ -297,7 +297,7 @@ This is the API's developer page, not an end-user search UI; that is planned in
 
 # Through the API: sync a source from openrag.yaml, then search it
 curl -X POST localhost:8000/v1/sources/local-docs/sync
-curl localhost:8000/v1/sources    # last_sync: when each source was last synced, and counts
+curl localhost:8000/v1/sources    # last_sync, counts, and settings_applied per source
 curl -X POST localhost:8000/v1/search -H 'Content-Type: application/json' \
      -H 'X-OpenRAG-User: alice' -H 'X-OpenRAG-Groups: eng' \
      -d '{"query": "retry policy"}'
@@ -452,7 +452,9 @@ sources:
 - Sources with their own permissions (Jira, Confluence, databases) take access from
   the source system; `access` is rejected for them.
 - After changing a source's `access`, restart and sync it: the whole source is
-  re-indexed once so unchanged files get the new rules too.
+  re-indexed once so unchanged files get the new rules too. Until then its content keeps
+  the old access; startup logs a warning for the source and `GET /v1/sources` shows
+  `settings_applied: false` for it. Syncing the source clears both.
 
 Details: [the `access` contract](specs/001-connector-acl/contracts/source-access-config.md)
 and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
@@ -464,7 +466,10 @@ and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
    will not start.
 2. Sync every source right after upgrading
    (`curl -X POST localhost:8000/v1/sources/<name>/sync`). Content indexed by the old
-   version keeps its old, public access until its source is synced again.
+   version keeps its old, public access until its source is synced again. Until then,
+   startup logs a warning for each such source ("no sync is recorded for it") and
+   `GET /v1/sources` shows `settings_applied: false` for it; syncing the source clears
+   both.
 3. The `cursor` shown by `GET /v1/sources` now ends in `|access=<fingerprint>`; treat it
    as opaque.
 
@@ -518,7 +523,7 @@ operator action (it will be limited to operators once real authentication lands,
 |---|---|---|
 | `POST` | `/v1/query` | Ask a question; returns answer + citations (streaming planned, [#30](https://github.com/iimranahmed/OpenRAG/issues/30)) |
 | `POST` | `/v1/search` | Retrieval only; returns ranked chunks |
-| `GET` | `/v1/sources` | List configured sources and sync status |
+| `GET` | `/v1/sources` | List configured sources and sync status; `settings_applied: false` means the source must be synced before its current settings (access included) apply to its indexed content |
 | `POST` | `/v1/sources` | Register a new source |
 | `POST` | `/v1/sources/{id}/sync` | Trigger a sync (`423` if that source is already syncing) |
 | `DELETE` | `/v1/sources/{id}` | Remove a source and its indexed data |
