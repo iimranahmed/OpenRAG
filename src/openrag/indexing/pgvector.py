@@ -22,16 +22,23 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
-from openrag.core.interfaces import Embedder, SyncInProgress, SyncInterrupted, SyncState
+from openrag.core.interfaces import (
+    Embedder,
+    SyncInProgress,
+    SyncInterrupted,
+    SyncLockUnavailable,
+    SyncState,
+)
 from openrag.core.models import ACL, Chunk, Principal, ScoredChunk
 
 try:
     import numpy as np
     from pgvector.psycopg import register_vector_async
     from psycopg import AsyncConnection, InterfaceError, OperationalError, sql
+    from psycopg.errors import UndefinedObject
     from psycopg.types.json import Jsonb
     from psycopg_pool import AsyncConnectionPool
 except ImportError as exc:  # pragma: no cover
@@ -621,8 +628,27 @@ class PgSyncState:
     @asynccontextmanager
     async def lock(self, source: str) -> AsyncIterator[_PgLease]:
         t = self.store.table
-        conn = await AsyncConnection.connect(self.store.dsn, autocommit=True)
         try:
+            # Idle for the whole sync, so keep it alive: TCP keepalives for proxies and
+            # load balancers, and no idle_session_timeout (#53 item 1).
+            conn = await AsyncConnection.connect(
+                self.store.dsn,
+                autocommit=True,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=3,
+            )
+        except OperationalError as exc:  # most often max_connections (ADR 0011)
+            raise SyncLockUnavailable(
+                f"The database refused a connection for the sync lock of source '{source}', "
+                "so the sync did not start and its stored position is unchanged. Check the "
+                "server's max_connections against the syncs running at once (each holds "
+                "one connection besides the pool), then sync again."
+            ) from exc
+        try:
+            with suppress(UndefinedObject):  # before Postgres 14: no such setting
+                await conn.execute("SET idle_session_timeout = 0")
             # Two 32-bit keys (table, source): keeps different sources from sharing a key.
             # Also note which chunk table this sync writes to (review of #36, item 4).
             row = await (

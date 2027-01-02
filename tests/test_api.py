@@ -754,3 +754,51 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+# --- #53: no connection for the sync lock
+
+
+def test_sync_without_a_lock_connection_is_503(docs_dir: Path) -> None:
+    """#53 item 2: the API says the database refused a connection, not a bare 500."""
+    from openrag.core.interfaces import SyncLockUnavailable
+
+    class Refused:
+        async def get(self, source: str) -> None:
+            return None
+
+        async def all(self) -> dict[str, object]:
+            return {}
+
+        def lock(self, source: str) -> object:
+            raise SyncLockUnavailable(f"no connection for '{source}'; check max_connections")
+
+    app = create_app(OpenRAGConfig(sources=[files_source(docs_dir)]))
+    with TestClient(app) as c:
+        app.state.sync_state = Refused()
+        r = c.post("/v1/sources/docs/sync")
+        assert r.status_code == 503
+        assert "max_connections" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_refused_lock_connection_keeps_the_stored_position(
+    docs_dir: Path, pg_table: str, monkeypatch: pytest.MonkeyPatch, _: int
+) -> None:
+    """#53 item 2 against Postgres: 503, the sync never starts, the state stays."""
+    import openrag.api.app as api
+
+    with pg_app(pg_table, [files_source(docs_dir)]) as c:
+        assert c.post("/v1/sources/docs/sync").status_code == 200
+        before = c.get("/v1/sources").json()[0]
+        c.app.state.sync_state.store.dsn = (  # type: ignore[attr-defined]
+            "postgresql://postgres@127.0.0.1:1/postgres?connect_timeout=2"
+        )
+        ran = []
+        monkeypatch.setattr(api, "ingest", lambda *a, **k: ran.append(a))
+        r = c.post("/v1/sources/docs/sync")
+        assert r.status_code == 503, r.text
+        assert "refused a connection" in r.json()["detail"]
+        assert "max_connections" in r.json()["detail"]
+        assert ran == []  # the sync did not start
+        assert c.get("/v1/sources").json()[0] == before
