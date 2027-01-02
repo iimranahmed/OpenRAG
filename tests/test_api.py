@@ -874,6 +874,7 @@ def test_upgrade_from_an_index_without_sync_state_is_reported(
         assert upgraded.post("/v1/search", json={"query": "exponential backoff"}).json()
         [warning] = startup_warnings(caplog, "docs")
         assert "no sync is recorded for it" in warning
+        assert upgraded.get("/v1/sources").json()[0]["settings_applied"] is False
 
 
 def sync_state_rows(table: str) -> list[tuple[object, ...]]:
@@ -911,3 +912,71 @@ def test_startup_check_changes_nothing(
         assert [second.post("/v1/search", json=query, headers=h).json() for h in (member, bob)] == (
             seen
         )
+
+
+def listed(c: TestClient, name: str) -> dict[str, object]:
+    return next(s for s in c.get("/v1/sources").json() if s["name"] == name)  # type: ignore[no-any-return]
+
+
+@pytest.mark.parametrize("backend", ["memory", pytest.param("pgvector", marks=needs_pg)])
+def test_sources_show_whether_settings_are_applied(
+    two_sources: tuple[Path, Path], pg_table: str, backend: str
+) -> None:
+    """US2.2, US2.4, FR-004: false until a sync succeeds, then true with no restart."""
+    import shutil
+
+    from openrag.worker.pipeline import source_settings
+
+    restricted, _folder = two_sources
+    sources = [files_source(restricted, name="ledger", groups={"payments"})]
+    with (
+        pg_app(pg_table, sources)
+        if backend == "pgvector"
+        else TestClient(create_app(OpenRAGConfig(sources=sources)))
+    ) as c:
+        ledger = listed(c, "ledger")
+        assert (ledger["settings_applied"], ledger["last_sync"]) == (False, None)
+        assert c.post("/v1/sources/ledger/sync").status_code == 200
+        assert listed(c, "ledger")["settings_applied"] is True
+        assert source_settings(sources[0]) not in c.get("/v1/sources").text  # FR-005
+        # US2.3: a failed sync doesn't make a not-applied source look applied.
+        moved = restricted.with_name("moved")
+        shutil.move(restricted, moved)
+        c.app.state.config = OpenRAGConfig(  # type: ignore[attr-defined]
+            sources=[files_source(restricted, name="ledger", groups={"eng"})]
+        )
+        assert listed(c, "ledger")["settings_applied"] is False
+        assert c.post("/v1/sources/ledger/sync").status_code == 409
+        assert listed(c, "ledger")["settings_applied"] is False
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_sources_show_a_changed_access_as_not_applied_after_restart(
+    two_sources: tuple[Path, Path], pg_table: str, _: int
+) -> None:
+    """US2.1: not applied, with the last sync still shown; a sync makes it applied."""
+    restricted, _folder = two_sources
+    with pg_app(pg_table, [files_source(restricted, name="ledger")]) as first:
+        first.post("/v1/sources/ledger/sync")
+        last = listed(first, "ledger")["last_sync"]
+    changed = [files_source(restricted, name="ledger", groups={"payments"})]
+    with pg_app(pg_table, changed) as second:
+        ledger = listed(second, "ledger")
+        assert (ledger["settings_applied"], ledger["last_sync"]) == (False, last)
+        second.post("/v1/sources/ledger/sync")
+        assert listed(second, "ledger")["settings_applied"] is True
+
+
+@pytest.mark.parametrize("_", [pytest.param(0, marks=needs_pg)])
+def test_a_sync_on_one_instance_shows_as_applied_on_another(
+    two_sources: tuple[Path, Path], pg_table: str, _: int
+) -> None:
+    """US2.5 / SC-003: two instances sharing the index, one syncs."""
+    restricted, _folder = two_sources
+    with pg_app(pg_table, [files_source(restricted, name="ledger")]) as first:
+        first.post("/v1/sources/ledger/sync")
+    changed = [files_source(restricted, name="ledger", groups={"payments"})]
+    with pg_app(pg_table, changed) as a, pg_app(pg_table, changed) as b:
+        assert listed(b, "ledger")["settings_applied"] is False
+        assert a.post("/v1/sources/ledger/sync").status_code == 200
+        assert listed(b, "ledger")["settings_applied"] is True

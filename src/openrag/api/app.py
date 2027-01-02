@@ -87,6 +87,9 @@ class SourceInfo(BaseModel):
     type: str
     cursor: str | None = None
     last_sync: LastSync | None = None  # None: never synced, or the index was rebuilt since
+    # Whether the last successful sync used the current settings (spec 018); when false,
+    # content may still be indexed with other settings, access included, until a sync.
+    settings_applied: bool
 
 
 def principal(
@@ -173,7 +176,11 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             )
             out.append(
                 SourceInfo(
-                    name=s.name, type=s.type, cursor=st.cursor if st else None, last_sync=last
+                    name=s.name,
+                    type=s.type,
+                    cursor=st.cursor if st else None,
+                    last_sync=last,
+                    settings_applied=settings_applied(s, st),
                 )
             )
         return out

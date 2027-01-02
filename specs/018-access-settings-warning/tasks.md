@@ -62,12 +62,12 @@ and that the report leaks no access values or fingerprints.
 
 ### Tests for User Story 2 (write first, must fail)
 
-- [ ] T011 [US2] Extend tests in tests/test_api.py (memory and pgvector) for `SourceInfo.settings_applied` per data-model.md `SourceInfo.settings_applied` and contracts/sources-api.md: never-synced → `false` with `last_sync: null` (US2.4); after a successful sync → `true` in the next listing with no restart (US2.2); pgvector: access changed and restarted → `false` with `last_sync` still shown (US2.1); a sync that fails (source folder removed → 409) → still `false` (US2.3); the response never contains the fingerprint (FR-005)
-- [ ] T012 [US2] Write a two-instance test in tests/test_api.py (pgvector): two apps on the same table with the same changed configuration; instance A syncs the source; instance B's next listing shows `settings_applied: true` (US2.5, SC-003)
+- [X] T011 [US2] Extend tests in tests/test_api.py (memory and pgvector) for `SourceInfo.settings_applied` per data-model.md `SourceInfo.settings_applied` and contracts/sources-api.md: never-synced → `false` with `last_sync: null` (US2.4); after a successful sync → `true` in the next listing with no restart (US2.2); pgvector: access changed and restarted → `false` with `last_sync` still shown (US2.1); a sync that fails (source folder removed → 409) → still `false` (US2.3); the response never contains the fingerprint (FR-005)
+- [X] T012 [US2] Write a two-instance test in tests/test_api.py (pgvector): two apps on the same table with the same changed configuration; instance A syncs the source; instance B's next listing shows `settings_applied: true` (US2.5, SC-003)
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] Add `settings_applied: bool` to `SourceInfo` in src/openrag/api/app.py and set it in `list_sources` with `settings_applied(s, stored.get(s.name))`, from the states already read for `last_sync` (research R5; data-model.md `SourceInfo.settings_applied`)
+- [X] T013 [US2] Add `settings_applied: bool` to `SourceInfo` in src/openrag/api/app.py and set it in `list_sources` with `settings_applied(s, stored.get(s.name))`, from the states already read for `last_sync` (research R5; data-model.md `SourceInfo.settings_applied`)
 
 **Checkpoint**: T011-T012 pass; both stories work independently.
 
