@@ -74,10 +74,14 @@ sources:
   #     groups: [payments]
   #     users: [alice]
 
+  # Jira Cloud (spec 016): access comes from Jira; the account needs "Administer Jira".
   # - type: jira
   #   name: payments-jira
   #   options:
   #     url: https://your-domain.atlassian.net
   #     projects: [PAY]
-  #   auth: { type: api_token, secret_ref: JIRA_TOKEN }
-  #   sync: { mode: incremental, schedule: "*/15 * * * *" }
+  #     logged_in_group: staff      # optional: what "any logged-in user" grants map to
+  #   auth:
+  #     type: api_token
+  #     email: openrag-bot@your-domain.com
+  #     secret_ref: JIRA_TOKEN      # env var holding the API token

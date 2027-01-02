@@ -83,6 +83,20 @@ async def test_upsert_is_idempotent_and_delete_document(store) -> None:  # type:
     assert await store.count() == 0
 
 
+async def test_delete_matching(store) -> None:  # type: ignore[no-untyped-def]
+    """ADR 0013: the same selector semantics as the in-memory stores."""
+    from psycopg import sql
+    from test_delete_matching import check_delete_matching
+
+    async def left() -> set[str]:
+        query = sql.SQL("SELECT DISTINCT document_id FROM {}").format(sql.Identifier(store.table))
+        async with store.pool.connection() as conn:
+            rows = await (await conn.execute(query)).fetchall()
+        return {r[0] for r in rows}
+
+    await check_delete_matching(store, left)
+
+
 async def test_dimension_mismatch_is_reported(store) -> None:  # type: ignore[no-untyped-def]
     from openrag.indexing.pgvector import PgVectorStore
 
@@ -1278,3 +1292,99 @@ async def test_sync_state_table_lives_and_dies_with_the_chunk_table() -> None:
     finally:
         await drop(table)
         await drop(state_table)
+
+
+def test_jira_permissions_hold_on_pgvector(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 016 (T021, T029): Jira access enforced in the store through vector, keyword and
+    hybrid search, for project grants, a security level and a restricted comment; and a
+    withdrawal removes an earlier indexed copy."""
+    from fake_jira import TOKEN, FakeJira, group, logged_in, user, user_actor
+    from fastapi.testclient import TestClient
+    from jira_helpers import jira_source, no_sleep
+    from psycopg import connect, sql
+
+    from openrag.api.app import create_app
+    from openrag.connectors.jira import JiraConnector
+    from openrag.core.config import EmbeddingConfig, OpenRAGConfig, StoreConfig
+
+    assert PG_URL
+    monkeypatch.setenv("JIRA_TOKEN", TOKEN)
+    site = FakeJira()
+    for name in ("alice", "bob", "carol", "dave"):
+        site.add_user(name, f"{name}@acme.test")
+    site.add_group("payments", "alice", "carol")
+    site.add_group("security", "carol", "dave")
+    site.add_project(
+        "PAY",
+        group("payments"),
+        roles={"10001": ("Developers", [user_actor("alice")])},
+        levels={
+            "20001": (
+                "Incident",
+                [group("security"), user("bot")],
+            )
+        },
+    )
+    site.add_project("LUNCH", logged_in())
+    ledger = site.add_issue("PAY", "Ledger", "quokka ledger reconciliation")
+    site.add_comment(
+        ledger,
+        "alice",
+        "wombat developers only",
+        visibility={"type": "role", "value": "Developers", "identifier": "10001"},
+    )
+    site.add_issue("PAY", "Breach", "numbat breach report", security="20001")
+    site.add_issue("LUNCH", "Menu", "platypus lunch menu")
+    monkeypatch.setattr(JiraConnector, "transport", site.transport())
+    monkeypatch.setattr(JiraConnector, "sleep", staticmethod(no_sleep))
+    table = f"test_jira_{uuid.uuid4().hex[:8]}"
+    cfg = OpenRAGConfig(
+        embeddings=EmbeddingConfig(dimensions=64),
+        vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
+        keyword_store=StoreConfig(type="postgres"),
+        sources=[jira_source("jira", projects=["PAY", "LUNCH"], logged_in_group="staff")],
+    )
+    words = ["quokka", "wombat", "numbat", "platypus"]
+
+    def seen(c: TestClient, who: str, groups: str) -> set[str]:
+        """Words found as `who` through each store alone (vector, keyword) and hybrid."""
+        principal = Principal(user_id=who, groups={g for g in groups.split(",") if g})
+        retriever = c.app.state.retriever  # type: ignore[attr-defined]
+        found = set()
+        for searcher in [*retriever.searchers, retriever]:
+            for word in words:
+                hits = c.portal.call(searcher.search, word, principal, 20)  # type: ignore[union-attr]
+                found |= {w for h in hits for w in words if w in h.chunk.content}
+        assert len(retriever.searchers) == 2  # vector + keyword
+        return found
+
+    try:
+        with TestClient(create_app(cfg)) as c:
+            assert c.post("/v1/sources/jira/sync").status_code == 200
+            assert seen(c, "bob@acme.test", "staff") == {"platypus"}
+            assert seen(c, "alice@acme.test", "staff,payments") == {"quokka", "wombat", "platypus"}
+            assert seen(c, "carol@acme.test", "staff,payments,security") == {
+                "quokka",
+                "numbat",
+                "platypus",
+            }
+            assert seen(c, "dave@acme.test", "staff,security") == {"platypus"}  # level, no browse
+            assert seen(c, "eve@elsewhere.test", "") == set()
+            # The level now lets in an unresolvable holder: the breach must disappear.
+            site.projects["PAY"].levels["20001"][1].append(
+                {"type": "applicationRole", "parameter": "jira-core"}
+            )
+            assert c.post("/v1/sources/jira/sync").status_code == 200
+            assert "numbat" not in seen(c, "carol@acme.test", "staff,payments,security")
+            # The account loses browse on PAY: everything from PAY goes, in the store
+            # (review 4, ADR 0013 delete_matching), and LUNCH stays.
+            site.browse = {"LUNCH"}
+            assert c.post("/v1/sources/jira/sync").status_code == 200
+            assert seen(c, "carol@acme.test", "staff,payments,security") == {"platypus"}
+    finally:
+        with connect(PG_URL, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+                    sql.Identifier(table), sql.Identifier(f"{table}_sync_state")
+                )
+            )

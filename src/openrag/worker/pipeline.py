@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from openrag.core.config import SourceConfig
 from openrag.core.interfaces import Chunker, ChunkStore, Connector
@@ -23,21 +24,33 @@ MAX_REPORTED_SKIPS = 50
 # source's stored cursor is then ignored once, so its next sync is a full one.
 INDEXING_VERSION = 1
 
+# `auth` keys that name the account a source syncs as; never a secret or its variable.
+ACCOUNT_KEYS = ("type", "email", "username")
+
 
 def source_settings(source: SourceConfig) -> str:
     """Fingerprint of what a source's cursor depends on (review of #36, item 1).
 
     Covers the source's type, options and access settings plus :data:`INDEXING_VERSION`,
     so changing ``path`` or ``include``, or upgrading OpenRAG's indexing, makes the next
-    sync a full one. Credentials (``auth``) and schedules (``sync``) are left out: they
-    don't change what gets indexed.
+    sync a full one. It also covers the account a source syncs as (``auth`` keys in
+    :data:`ACCOUNT_KEYS`, e.g. Jira's ``email``): another account can see other content
+    (Tushar's review of #36). Secrets, and the variables naming them, are left out, and
+    so are schedules (``sync``): they don't change what gets indexed.
     """
-    material = {
+    material: dict[str, Any] = {
         "indexing_version": INDEXING_VERSION,
         "type": str(source.type),
         "options": source.options,
         "access": source.access.fingerprint() if source.access else None,
     }
+    account = {
+        key: str(source.auth[key]).strip().lower()
+        for key in ACCOUNT_KEYS
+        if source.auth.get(key) not in (None, "")
+    }
+    if account:  # only when present, so sources without one keep their fingerprint
+        material["account"] = account
     text = json.dumps(material, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -58,8 +71,16 @@ async def ingest(
     """Run one sync for a connector. Re-ingesting a document replaces its old chunks."""
     result = SyncResult(source=connector.name)
     async for document in connector.fetch(since=since):
+        replaces = document.replaces
+        if replaces is not None and replaces.source_name != connector.name:
+            raise ValueError(
+                f"connector {connector.name} tried to replace documents of source "
+                f"{replaces.source_name}"
+            )
         chunks = chunker.chunk(document)
         for store in stores:
+            if replaces is not None:
+                await store.delete_matching(replaces)
             await store.delete_document(document.id)
             await store.upsert(chunks)
         result.documents += 1

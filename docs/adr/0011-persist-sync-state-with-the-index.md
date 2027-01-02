@@ -30,8 +30,8 @@ table `<chunk table>_sync_state` next to the chunk table.
 - The state is saved over the lock's connection, after checking the chunk table is the
   one the sync started with. A sync that lost its lock, or whose index was rebuilt
   meanwhile, saves nothing and reports `503` (review of #36).
-- Each saved state records a fingerprint of the source's type, options and access plus
-  `INDEXING_VERSION`. When it differs, the stored cursor is ignored and the sync is full:
+- Each saved state records a fingerprint of the source's type, options, access and the
+  account it syncs as (e.g. Jira's `auth.email`, never a secret) plus `INDEXING_VERSION`. When it differs, the stored cursor is ignored and the sync is full:
   a restart used to hide a changed `path` or `include`, and an upgrade that indexes
   differently (e.g. PDFs, #41) must re-read everything once. Raise `INDEXING_VERSION`
   in `worker/pipeline.py` for such changes.

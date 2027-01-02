@@ -344,7 +344,8 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 |---|---|
 | Domain model (`Document`, `Chunk`, `ACL`), config loader with `${ENV}` expansion | ✅ |
 | Connectors: local files, local Git repo (tracked files) with incremental sync | ✅ |
-| Connectors: Jira, Confluence, databases | 🚧 stubs (return HTTP 501) |
+| **Jira Cloud connector**: issues and comments of company-managed projects, Jira permissions mirrored (project grants, roles, security levels, restricted comments), incremental sync | ✅ |
+| Connectors: Confluence, databases | 🚧 stubs (return HTTP 501) |
 | Heading-aware text chunking with breadcrumbs | ✅ |
 | **pgvector store**: HNSW cosine index, ACL filter in SQL, idempotent upserts | ✅ |
 | **Postgres full-text search** on the same table (stemming, heading boost, ACL in SQL) | ✅ |
@@ -405,10 +406,11 @@ retrieval:
 sources:
   - type: jira
     name: payments-jira
-    url: https://your-domain.atlassian.net
-    auth: { type: api_token, secret_ref: JIRA_TOKEN }
-    projects: [PAY, CORE]
-    sync: { mode: incremental, schedule: "*/15 * * * *" }
+    options:
+      url: https://your-domain.atlassian.net
+      projects: [PAY, CORE]
+      logged_in_group: staff
+    auth: { type: api_token, email: openrag-bot@your-domain.com, secret_ref: JIRA_TOKEN }
 
   - type: github
     name: platform-repos
@@ -456,6 +458,65 @@ sources:
 
 Details: [the `access` contract](specs/001-connector-acl/contracts/source-access-config.md)
 and [ADR 0008](docs/adr/0008-per-source-access-settings.md).
+
+### Jira sources
+
+OpenRAG indexes the issues of Jira Cloud company-managed projects (fields,
+description, comments; linked issues, parent and sub-tasks as metadata) and gives each
+one the access Jira gives it:
+
+```yaml
+sources:
+  - type: jira
+    name: payments-jira
+    options:
+      url: https://your-domain.atlassian.net   # https, no path
+      projects: [PAY, CORE]
+      logged_in_group: staff      # optional: who "any logged-in user" grants mean
+    auth:
+      type: api_token
+      email: openrag-bot@your-domain.com
+      secret_ref: JIRA_TOKEN      # environment variable with an API token
+```
+
+1. Create an API token for the sync account at
+   <https://id.atlassian.com/manage-profile/security/api-tokens> and export it:
+   `export JIRA_TOKEN=...` (never put it in `openrag.yaml`).
+2. The account needs the **Administer Jira** global permission: it is the only way to
+   read permission schemes and issue security levels. Without it the sync fails with a
+   409 that says so. It must also be a member of **every issue security level** of the
+   configured projects (directly, through a group or role, or as project lead): Jira
+   hides the issues of a level from accounts outside it, so OpenRAG could never update
+   or remove them. A project with a level that leaves the account out is skipped, with
+   the level named, and its documents are removed.
+3. Sync: `curl -X POST localhost:8000/v1/sources/payments-jira/sync` (add `?full=true`
+   to re-read everything).
+
+Who sees what:
+
+- People are matched **by email address** (send it as `X-OpenRAG-User` in dev mode,
+  lower-case) and groups **by Jira group name** (`X-OpenRAG-Groups`). Someone whose
+  email Jira hides gets access only through groups.
+- Project browse grants (users, groups, project roles, project lead, reporter,
+  assignee, user/group fields) are mirrored; an issue under a **security level** is
+  visible only to people in both; a comment restricted to a role or group is indexed
+  on its own with that narrower access.
+- "Anyone" (anonymous) grants make issues public. "Any logged-in user" grants map to
+  `logged_in_group`; without it those projects are skipped.
+- Anything OpenRAG cannot mirror exactly (e.g. a grant to one product's users, or a
+  Service Management customer grant) is **not indexed**: the sync result lists it
+  with reason `permission_unresolved`, and any earlier copy is removed.
+- A configured project that no longer exists or that the account can no longer browse
+  is listed with reason `unreadable`; the other projects still sync, and everything
+  indexed from it earlier is removed.
+- Deactivated Jira accounts get no access.
+- Syncs are incremental (issues updated since the last sync); a change to any
+  permission setting makes the next sync re-index the whole source.
+
+Limits: Jira Cloud only (no Data Center yet); team-managed projects are refused;
+attachments are not indexed (#9); deleted issues stay indexed until
+[#6](https://github.com/iimranahmed/OpenRAG/issues/6). Design: [ADR 0013](docs/adr/0013-mirror-source-permission-models.md),
+[spec 016](specs/016-jira-connector/spec.md).
 
 #### Upgrading from a version without `access`
 

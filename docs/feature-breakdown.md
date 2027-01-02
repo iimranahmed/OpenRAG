@@ -26,7 +26,7 @@ choices are in [`docs/adr/`](adr/README.md).
 | 1 | [F1.5 Answer generation with citations](#f15-answer-generation-with-citations) | ✅ | ~~[#3](https://github.com/iimranahmed/OpenRAG/issues/3)~~ ✅, [#30](https://github.com/iimranahmed/OpenRAG/issues/30) | P2 | M |
 | 1 | [F1.6 API, CLI and deployment](#f16-api-cli-and-deployment) | 🟡 | ~~[#13](https://github.com/iimranahmed/OpenRAG/issues/13)~~ ✅, ~~[#21](https://github.com/iimranahmed/OpenRAG/issues/21)~~ ✅ | — | — |
 | 2 | [F2.1 Authentication and identity](#f21-authentication-and-identity) | 🧱 | [#4](https://github.com/iimranahmed/OpenRAG/issues/4) | P0 | L |
-| 2 | [F2.2 Jira connector](#f22-jira-connector) | 🧱 | [#7](https://github.com/iimranahmed/OpenRAG/issues/7) | P1 | L |
+| 2 | [F2.2 Jira connector](#f22-jira-connector) | 🟡 | ~~[#7](https://github.com/iimranahmed/OpenRAG/issues/7)~~ ✅ | P1 | L |
 | 2 | [F2.3 Confluence connector](#f23-confluence-connector) | 🧱 | [#8](https://github.com/iimranahmed/OpenRAG/issues/8) | P1 | L |
 | 2 | [F2.4 GitHub / GitLab connector](#f24-github--gitlab-connector) | ⬜ | _none yet_ | — | — |
 | 2 | [F2.5 Incremental sync via webhooks](#f25-incremental-sync-via-webhooks) | ⬜ | _none yet_ | — | — |
@@ -76,7 +76,8 @@ nothing should be exposed beyond a developer machine without it.
 3. ~~**#5 Sync state**~~ (done, ADR 0011) + **#6 deletions** (P1): makes indexes
    trustworthy over time.
 4. **#4 Authentication** (P0, L): required before any shared deployment.
-5. **#9 PDF/Office**, then **#7 Jira** and **#8 Confluence** (P1): first enterprise sources.
+5. **#9 PDF/Office**, then ~~**#7 Jira**~~ (done, ADR 0013) and **#8 Confluence** (P1):
+   first enterprise sources.
 6. **F3.2 Evaluation**: before tuning retrieval (#10, #15), so changes are measured.
 7. **#12 Web UI**, then Phase 3 and 4 features as priorities dictate.
 
@@ -166,10 +167,12 @@ group membership from the identity provider · mapping identity-provider users t
 source's user IDs (needed for ACL matching) · disable dev headers outside dev mode.
 
 ### F2.2 Jira connector
-🧱 Stub (`connectors/jira.py` raises `NotImplementedError`). Issue #7 (P1, L). Depends
-on #17 and #4 (mapping identity-provider users to Jira users). Breakdown: API auth (token / OAuth) · issues, comments and attachments as
-documents (chunked by thread) · project and issue-security permissions mapped to `ACL`
-· incremental sync by `updated` · deletions (#6).
+🟡 Jira Cloud connector done in #7 (spec 016, ADR 0013): API token auth · issues and
+comments of company-managed projects as documents · project grants, roles, security
+levels and restricted comments mirrored into `ACL`, failing closed · incremental sync
+by `updated` with a permission fingerprint. Still to do: deletions (#6), attachments
+(#9), ticket-thread chunking, team-managed projects, Data Center, webhooks (F2.5).
+Identity: people matched by email until #4 maps identity-provider users.
 
 ### F2.3 Confluence connector
 🧱 Stub (`connectors/confluence.py`). Issue #8 (P1, L). Depends on #17 and #4

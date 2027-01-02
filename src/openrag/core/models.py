@@ -44,6 +44,21 @@ class ACL(BaseModel):
         )
 
 
+class DocumentSelector(BaseModel):
+    """Stored documents of one source a connector replaces as a set (ADR 0013).
+
+    Matches every document whose chunks carry ``source_name`` (the chunker records it),
+    whose id starts with ``id_prefix``, and whose metadata holds each of ``metadata``'s
+    values. It is how a connector withdraws documents it can no longer name one by one,
+    e.g. a comment that vanished from its issue or the issues of a project it cannot
+    read any more.
+    """
+
+    source_name: str
+    id_prefix: str = ""
+    metadata: dict[str, str] = Field(default_factory=dict)
+
+
 class Document(BaseModel):
     """A normalized unit of content from a source (file, issue, page, table...)."""
 
@@ -57,6 +72,9 @@ class Document(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     acl: ACL = Field(default_factory=ACL)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # Deleted from every store before this document is written (ADR 0013); the
+    # connector re-yields, after this one, whichever of them still exist.
+    replaces: DocumentSelector | None = Field(default=None, exclude=True)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -103,9 +121,19 @@ class SkippedFile(BaseModel):
     """An item a connector left out of a sync (spec 002, data-model.md SkippedFile)."""
 
     path: str  # relative to the source root, "/"-separated
-    reason: Literal["binary", "unreadable"]
+    reason: Literal["binary", "unreadable", "permission_unresolved"]  # last: spec 016
 
 
 def in_sources(chunk: Chunk, sources: Sequence[str] | None) -> bool:
     """True if there is no source filter, or the chunk's document id is '<source>:...'."""
     return not sources or any(chunk.document_id.startswith(f"{s}:") for s in sources)
+
+
+def matches(chunk: Chunk, selector: DocumentSelector) -> bool:
+    """Whether a chunk belongs to a document the selector matches (ADR 0013)."""
+    meta = chunk.metadata
+    return (
+        meta.get("source_name") == selector.source_name
+        and chunk.document_id.startswith(selector.id_prefix)
+        and all(meta.get(k) == v for k, v in selector.metadata.items())
+    )

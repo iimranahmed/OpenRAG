@@ -17,7 +17,7 @@ def client(docs_dir: Path) -> TestClient:
                 options={"path": str(docs_dir)},
                 access=AccessConfig(public=True),
             ),
-            SourceConfig(type=SourceType.JIRA, name="jira"),
+            SourceConfig(type=SourceType.CONFLUENCE, name="jira"),  # a stub (501)
         ]
     )
     return TestClient(create_app(cfg))
@@ -754,3 +754,44 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+def test_settings_fingerprint_includes_the_account_not_its_secret() -> None:
+    """Review of #36 on #51: a different Jira account can see different issues, so
+    changing it makes the next sync a full one. The secret never counts."""
+    from openrag.core.config import SourceConfig
+    from openrag.core.models import SourceType
+    from openrag.worker.pipeline import source_settings
+
+    def jira(**auth: str) -> SourceConfig:
+        return SourceConfig(
+            type=SourceType.JIRA,
+            name="jira",
+            options={"url": "https://acme.atlassian.net", "projects": ["PAY"]},
+            auth={"type": "api_token", "secret_ref": "JIRA_TOKEN", **auth},
+        )
+
+    bot = jira(email="bot@acme.test")
+    assert source_settings(bot) != source_settings(jira(email="other-bot@acme.test"))
+    assert source_settings(bot) == source_settings(jira(email=" Bot@Acme.test "))
+    assert source_settings(bot) == source_settings(
+        jira(email="bot@acme.test", secret_ref="JIRA_TOKEN_2")
+    )
+
+
+def test_settings_fingerprint_unchanged_for_sources_without_an_account() -> None:
+    """Adding the account must not force a full sync of every existing files/git source."""
+    import hashlib
+    import json
+
+    from openrag.worker.pipeline import INDEXING_VERSION, source_settings
+
+    src = files_source(Path("/x"))
+    material = {
+        "indexing_version": INDEXING_VERSION,
+        "type": str(src.type),
+        "options": src.options,
+        "access": src.access.fingerprint() if src.access else None,
+    }
+    before = hashlib.sha256(json.dumps(material, sort_keys=True, default=str).encode())
+    assert source_settings(src) == before.hexdigest()[:16]

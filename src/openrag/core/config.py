@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from dotenv import dotenv_values
@@ -123,6 +124,100 @@ class AccessConfig(BaseModel):
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
 
+_JIRA_PROJECT_KEY = re.compile(r"^[A-Z][A-Z0-9_]+$")
+_ENV_VAR_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class JiraOptions(BaseModel):
+    """`options` of a `type: jira` source (spec 016, data-model.md JiraOptions)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    projects: list[str] = Field(default_factory=list, validate_default=True)
+    logged_in_group: str | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _site_url(cls, url: str) -> str:
+        parts = urlsplit(url.strip())
+        if "@" in parts.netloc:  # user:token@host: would be published in every URL
+            raise ValueError(
+                "must not contain a user name or password; put the account in auth.email "
+                "and the token in the variable auth.secret_ref names"
+            )
+        if (
+            parts.scheme != "https"
+            or not parts.hostname
+            or parts.path not in ("", "/")
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError(
+                "must be an https:// site URL with no path, e.g. https://your-domain.atlassian.net"
+            )
+        return f"https://{parts.netloc}"
+
+    @field_validator("projects")
+    @classmethod
+    def _project_keys(cls, keys: list[str]) -> list[str]:
+        if not keys:
+            raise ValueError("list at least one Jira project key")
+        for key in keys:
+            if not _JIRA_PROJECT_KEY.match(key):
+                raise ValueError(f"'{key}' is not a Jira project key (e.g. PAY)")
+        repeated = sorted(k for k, n in Counter(keys).items() if n > 1)
+        if repeated:
+            raise ValueError(f"{', '.join(repeated)} is listed twice")
+        return keys
+
+    @field_validator("logged_in_group")
+    @classmethod
+    def _group_name(cls, name: str | None) -> str | None:
+        if name is not None and not name.strip():
+            raise ValueError("must not be empty")
+        return name.strip() if name is not None else None
+
+
+class JiraAuth(BaseModel):
+    """`auth` of a `type: jira` source: Jira Cloud email + API token from the environment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = Field(default="", validate_default=True)
+    email: str
+    secret_ref: str
+
+    @field_validator("type")
+    @classmethod
+    def _api_token_only(cls, kind: str) -> str:
+        if kind != "api_token":
+            raise ValueError("only api_token is supported (Jira Cloud)")
+        return kind
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, email: str) -> str:
+        if "@" not in email.strip():
+            raise ValueError("must be the Jira account's email address")
+        return email.strip()
+
+    @field_validator("secret_ref")
+    @classmethod
+    def _env_var(cls, name: str) -> str:
+        if not _ENV_VAR_NAME.match(name):
+            raise ValueError("must name the environment variable that holds the API token")
+        return name
+
+
+def _field_errors(prefix: str, exc: ValidationError) -> list[str]:
+    return [
+        f"{'.'.join([prefix, *(str(p) for p in e['loc'])])}: "
+        f"{e['msg'].removeprefix('Value error, ')}"
+        for e in exc.errors()
+    ]
+
+
 # Sources whose system has no permission model, so access comes from configuration.
 CONFIGURED_ACCESS_SOURCES = frozenset({SourceType.FILES, SourceType.GIT})
 
@@ -170,6 +265,26 @@ class SourceConfig(BaseModel):
                 f"{label}: access settings are not supported; "
                 "permissions come from the source system."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_jira(self) -> SourceConfig:
+        """Jira settings are checked when the configuration loads (spec 016, FR-002)."""
+        if self.type != SourceType.JIRA:
+            return self
+        problems: list[str] = []
+        try:
+            options = JiraOptions.model_validate(self.options)
+        except ValidationError as exc:
+            problems += _field_errors("options", exc)
+        else:
+            self.options = options.model_dump(exclude_none=True)
+        try:
+            JiraAuth.model_validate(self.auth)
+        except ValidationError as exc:
+            problems += _field_errors("auth", exc)
+        if problems:
+            raise ValueError(f"Source '{self.name}': " + "; ".join(problems))
         return self
 
 
