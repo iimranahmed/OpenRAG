@@ -8,7 +8,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from openrag.core.models import Chunk, Document, Principal, ScoredChunk, SkippedFile
+from openrag.core.models import (
+    Chunk,
+    Document,
+    Principal,
+    ScoredChunk,
+    SkippedFile,
+    SourceListing,
+)
 
 
 @runtime_checkable
@@ -27,6 +34,26 @@ class Connector(Protocol):
 
     def skipped(self) -> list[SkippedFile]:
         """Items the last fetch() left out (e.g. binary or unreadable files), with why."""
+        ...
+
+    async def list_items(self) -> SourceListing:
+        """Every item this source includes and whether it can be indexed (ADR 0015).
+
+        Walks the source once and reads no content: the pipeline compares the listing
+        with the index to decide what to read and what to delete.
+        """
+        ...
+
+    def read(self, paths: Sequence[str]) -> AsyncIterator[Document]:
+        """Documents for the given paths, through the same reader/parser as fetch()."""
+        ...
+
+    def access_changed(self, since: str | None) -> bool:
+        """Whether the stored cursor was made with other access settings (or none).
+
+        When true, the source's ACLs must be re-applied to every indexed item and an
+        item that can no longer be read must lose its old copy (ADR 0015).
+        """
         ...
 
 
@@ -64,6 +91,10 @@ class ChunkStore(Searcher, Protocol):
     async def upsert(self, chunks: Sequence[Chunk]) -> None: ...
 
     async def delete_document(self, document_id: str) -> None: ...
+
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        """Distinct document ids held, optionally only those starting with `prefix`."""
+        ...
 
     async def document_chunks(self, document_id: str, principal: Principal) -> list[Chunk]:
         """Chunks of one document the principal may see, ordered by position (spec 013)."""

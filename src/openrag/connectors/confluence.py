@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
-from openrag.core.models import Document, SkippedFile, SourceType
+from openrag.core.models import Document, SkippedFile, SourceListing, SourceType
 
 
 @register(SourceType.CONFLUENCE)
@@ -18,6 +18,13 @@ class ConfluenceConnector:
     async def fetch(self, since: str | None = None) -> AsyncIterator[Document]:
         raise NotImplementedError("Confluence connector is not implemented yet")
         yield  # pragma: no cover  (makes this an async generator)
+
+    async def list_items(self) -> SourceListing:
+        raise NotImplementedError("Confluence connector is not implemented yet")
+
+    async def read(self, paths: Sequence[str]) -> AsyncIterator[Document]:
+        raise NotImplementedError("Confluence connector is not implemented yet")
+        yield  # pragma: no cover
 
     def cursor(self) -> str | None:
         return None

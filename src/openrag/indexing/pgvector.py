@@ -480,6 +480,15 @@ class PgVectorStore:
         async with self.pool.connection() as conn:
             await conn.execute(query, (document_id,))
 
+    async def document_ids(self, prefix: str = "") -> set[str]:
+        """Distinct document ids held, optionally only those starting with `prefix`."""
+        query = sql.SQL(
+            "SELECT DISTINCT document_id FROM {table} WHERE starts_with(document_id, %s)"
+        ).format(table=sql.Identifier(self.table))
+        async with self.pool.connection() as conn:
+            rows = await (await conn.execute(query, (prefix,))).fetchall()
+        return {str(row[0]) for row in rows}
+
     async def search(
         self,
         query: str,
