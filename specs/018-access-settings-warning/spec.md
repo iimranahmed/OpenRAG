@@ -101,6 +101,9 @@ settings are not applied. Sync it: the listing says they are.
   point of view.
 - **A sync of the source is running at startup**: the report uses the last completed
   sync; it does not wait for or block on the running one.
+- **Source whose connector isn't implemented yet** (e.g. `confluence`): it can't be
+  synced, so it is reported as having no recorded sync at every start. That is true and
+  it has no content; the warning wording makes no claim about exposure.
 - **Source removed from the configuration**: not reported (only configured sources are
   checked); cleanup is #6.
 - **Secrets and schedules** (`auth` secrets, `sync`): changing them is not reported, as
