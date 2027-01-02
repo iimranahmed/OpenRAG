@@ -331,6 +331,10 @@ def _drop(url: str, table: str) -> None:
 
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+        # The store also keeps its sync state next to the chunks (spec 006).
+        conn.execute(
+            sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(f"{table}_sync_state"))
+        )
         conn.execute(sql.SQL("DROP FUNCTION IF EXISTS {}()").format(sql.Identifier(f"{table}_tsv")))
 
 

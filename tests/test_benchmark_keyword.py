@@ -98,8 +98,9 @@ def test_keep_leaves_the_table_for_inspection(monkeypatch, capsys) -> None:  # t
     before = set(bench_tables())
     try:
         assert kb.main(["--chunks", "1000", "--repeat", "1", "--keep"]) == 0
-        [table] = set(bench_tables()) - before
+        [table] = {t for t in set(bench_tables()) - before if not t.endswith("_sync_state")}
         assert table in capsys.readouterr().err
     finally:
         for t in set(bench_tables()) - before:
-            kb._drop(PG_URL, t)
+            if not t.endswith("_sync_state"):
+                kb._drop(PG_URL, t)  # drops its sync-state table too
