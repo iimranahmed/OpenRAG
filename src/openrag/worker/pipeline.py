@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from openrag.core.config import SourceConfig
 from openrag.core.interfaces import Chunker, ChunkStore, Connector
-from openrag.core.models import Document, SkippedFile
+from openrag.core.models import Document, SkippedFile, SourceListing
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +74,7 @@ async def _reconcile(
     chunker: Chunker,
     stores: Sequence[ChunkStore],
     since: str | None,
+    listing: SourceListing,
     result: SyncResult,
 ) -> int:
     """Bring the index in line with what the source has now (ADR 0015).
@@ -89,14 +90,18 @@ async def _reconcile(
       must not look like a deletion (the next sync could not bring it back).
     Returns the number of deleted documents.
     """
-    listing = await connector.list_items()
     prefix = f"{connector.name}:"
     known: set[str] = set()
     for store in stores:
         known |= await store.document_ids(prefix=prefix)
 
+    unreadable_paths = {s.path for s in connector.skipped()}
     by_path = {item.path: item for item in listing.items}
-    present = {f"{prefix}{item.path}" for item in listing.items if item.status == "present"}
+    present: set[str] = set()
+    for item in listing.items:
+        if item.status != "present" or item.path in unreadable_paths:
+            continue
+        present.add(f"{prefix}{item.path}")
     unlistable = tuple(f"{prefix}{path}" for path in listing.unlistable)
 
     # Present at the source, not indexed yet: read them now (rename, restored file...).
@@ -108,13 +113,15 @@ async def _reconcile(
     access_changed = connector.access_changed(since)
     deleted = 0
     for document_id in sorted(known):
-        path = document_id.removeprefix(prefix)
-        item = by_path.get(path)
-        if item is None:
+        listed = by_path.get(document_id.removeprefix(prefix))
+        if listed is None:
             # Gone from the listing. Unknown (an unlistable folder) means keep.
             stale = not any(document_id.startswith(p) for p in unlistable)
         else:
-            stale = item.status != "present" and access_changed
+            # Listed present but skipped while reading (a PDF that became a scan)
+            # counts as not present too, so an access change still removes the copy.
+            skipped_now = document_id.removeprefix(prefix) in unreadable_paths
+            stale = (listed.status != "present" or skipped_now) and access_changed
         if stale:
             for store in stores:
                 await store.delete_document(document_id)
@@ -131,9 +138,12 @@ async def ingest(
     listing is the source of truth for what is still there (ADR 0015).
     """
     result = SyncResult(source=connector.name)
+    # Listing first: a source that cannot be listed (a missing parser, a vanished root)
+    # fails the sync before a single document is written (ADR 0015).
+    listing = await connector.list_items()
     async for document in connector.fetch(since=since):
         await _index(connector, chunker, stores, document, result)
-    result.deleted = await _reconcile(connector, chunker, stores, since, result)
+    result.deleted = await _reconcile(connector, chunker, stores, since, listing, result)
     result.cursor = connector.cursor()
     skipped = connector.skipped()
     result.skipped_count = len(skipped)
