@@ -7,7 +7,7 @@ Each successful sync's position and status are saved per source in a small table
 the chunk table (`<table>_sync_state`). The table is created and reset together with the
 chunk table, so dropping the index also forgets every position and the next sync is
 full. A session-level Postgres advisory lock per source lets only one instance sync a
-source at a time; others get `409`. With any in-memory store in the index, state stays in
+source at a time; others get `423`. With any in-memory store in the index, state stays in
 memory (the index is lost on restart anyway). `GET /v1/sources` gains `last_sync`.
 See [research.md](./research.md).
 
@@ -30,7 +30,7 @@ in), README, ADR 0011.
 | II. Pluggable | New `SyncStateStore` protocol; in-memory and Postgres implementations behave the same (tests run against both). | ✅ |
 | III. Test-First, real deps | Test tasks first; restart, failure, rebuild and concurrency tests run against real pgvector; the concurrency test is run repeatedly before merge. | ✅ |
 | IV. Check-Only Startup | Startup only *creates a missing* state table (full schema, under the existing schema advisory lock); it never alters existing tables or data. A new chunk table resets the state table in the same transaction (both are derived data; this is the "rebuild by re-sync" path, not a migration). | ✅ |
-| V. Simplicity/Honesty | One table, one lock; refused (not queued) concurrent syncs with a clear 409; listing says "never synced" instead of guessing. | ✅ |
+| V. Simplicity/Honesty | One table, one lock; refused (not queued) concurrent syncs with a clear 423; listing says "never synced" instead of guessing. | ✅ |
 | Workflow | New persistent schema → ADR 0011 in this PR. | ✅ |
 
 **Gate: PASS.** Post-design re-check: PASS (no new violations; see research R1–R7).
@@ -53,10 +53,10 @@ src/openrag/
 ├── indexing/pgvector.py      # PgSyncState: <table>_sync_state, advisory lock per source
 ├── indexing/factory.py       # Index.sync_state: durable only if every writer is durable
 ├── worker/pipeline.py        # SyncResult.skipped count (after #29)
-└── api/app.py                # load/save around ingest; 409; last_sync in /v1/sources
+└── api/app.py                # load/save around ingest; 423; last_sync in /v1/sources
 tests/
 ├── test_sync_state.py        # protocol tests, both implementations (pg part = integration)
-├── test_api.py               # restart, failure, full, 409, listing
+├── test_api.py               # restart, failure, full, 423, listing
 └── test_pgvector.py          # state table created/reset with the chunk table
 docs/adr/0011-persist-sync-state-with-the-index.md
 ```

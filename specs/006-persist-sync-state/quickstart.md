@@ -12,5 +12,5 @@ named `docs` in `openrag.yaml`.
 3. **Rebuild resets (US3)**: `docker compose exec postgres psql -U openrag -c 'DROP TABLE
    openrag_chunks'`, restart the API, sync → `documents: N` (full), search finds content.
 4. **Concurrent syncs (US3)**: start two syncs of a large source at once → one returns
-   the result, the other `409`.
+   the result, the other `423`.
 5. **Tests**: `make test` (unit) and `make test-integration` (real pgvector).

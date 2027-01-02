@@ -37,7 +37,8 @@
 ## R4. One sync per source at a time (FR-005)
 - **Decision**: `pg_try_advisory_lock(hashtext('openrag:sync:<table>:<source>'))` on a
   connection held for the whole sync; released in `finally` (and by Postgres if the
-  process dies). If not acquired → `SyncInProgress` → HTTP `409`. In memory: a per-source
+  process dies). If not acquired → `SyncInProgress` → HTTP `423` (not
+  `409`, which spec 004 uses for a source that needs fixing). In memory: a per-source
   `asyncio.Lock` checked with `locked()`.
 - **Rationale**: session locks die with the connection, so a crashed instance can't leave
   a source locked forever. Refusing is simpler and more honest than queueing (spec
