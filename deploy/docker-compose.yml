@@ -26,6 +26,10 @@ services:
       OPENSEARCH_URL: http://opensearch:9200
       REDIS_URL: redis://redis:6379/0
       OBJECT_STORE_URL: http://minio:9000
+      # Ollama runs natively on the host (spec 014, ADR 0012); this overrides .env.
+      OLLAMA_BASE_URL: http://host.docker.internal:11434/v1
+    # Lets the container reach the host by that name on Linux too (Docker Desktop has it).
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ../openrag.yaml:/app/openrag.yaml:ro
       # Content to index. Sources in openrag.yaml use paths relative to /app, e.g. ./docs

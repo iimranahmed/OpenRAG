@@ -1,11 +1,11 @@
 from pathlib import Path
 
 import pytest
-from conftest import PUBLIC_TEXT, RESTRICTED_TEXT
+from conftest import PUBLIC_TEXT, RESTRICTED_TEXT, hash_config
 
 from openrag.chunking import TextChunker
 from openrag.connectors import build_connector
-from openrag.core.config import AccessConfig, OpenRAGConfig, SourceConfig, StoreConfig
+from openrag.core.config import AccessConfig, SourceConfig, StoreConfig
 from openrag.core.models import ACL, Chunk, Principal, SourceType
 from openrag.embeddings import HashEmbedder
 from openrag.indexing import InMemoryKeywordStore, InMemoryVectorStore
@@ -56,7 +56,7 @@ async def test_hybrid_fuses_stores() -> None:
 
 
 def test_factory_defaults_to_memory_stores() -> None:
-    index = build_index(OpenRAGConfig())
+    index = build_index(hash_config())
     assert [type(s) for s in index.writers] == [InMemoryVectorStore, InMemoryKeywordStore]
     assert index.searchers == index.writers
 
@@ -65,7 +65,7 @@ def test_factory_postgres_keyword_shares_the_pgvector_table() -> None:
     from openrag.indexing.pgvector import PgKeywordSearcher, PgVectorStore
 
     index = build_index(
-        OpenRAGConfig(
+        hash_config(
             vector_store=StoreConfig(type="pgvector", url="postgresql://unused"),
             keyword_store=StoreConfig(type="postgres", text_search_config="simple"),
         )
@@ -82,7 +82,7 @@ def test_factory_skips_fulltext_checks_when_keyword_search_is_not_postgres() -> 
     from openrag.indexing.pgvector import PgVectorStore
 
     index = build_index(
-        OpenRAGConfig(
+        hash_config(
             vector_store=StoreConfig(type="pgvector", url="postgresql://unused"),
             keyword_store=StoreConfig(type="memory", text_search_config="simple"),
         )
@@ -94,11 +94,11 @@ def test_factory_skips_fulltext_checks_when_keyword_search_is_not_postgres() -> 
 
 def test_factory_rejects_bad_combinations() -> None:
     with pytest.raises(NotImplementedError):
-        build_index(OpenRAGConfig(keyword_store=StoreConfig(type="opensearch")))
+        build_index(hash_config(keyword_store=StoreConfig(type="opensearch")))
     with pytest.raises(ValueError, match="url"):
-        build_index(OpenRAGConfig(vector_store=StoreConfig(type="pgvector")))
+        build_index(hash_config(vector_store=StoreConfig(type="pgvector")))
     with pytest.raises(ValueError, match="pgvector"):
-        build_index(OpenRAGConfig(keyword_store=StoreConfig(type="postgres")))
+        build_index(hash_config(keyword_store=StoreConfig(type="postgres")))
 
 
 def files_source(name: str, path: Path, **access: object) -> SourceConfig:

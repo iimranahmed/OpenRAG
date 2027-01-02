@@ -49,3 +49,45 @@ def test_serve_with_a_bad_config_prints_one_line_not_a_traceback(
     assert result.exit_code == 1
     assert "Error: Configuration file not found" in result.output
     assert "Traceback" not in result.output
+
+
+# --- Spec 014 US4 (#32): `openrag models` tells `make models` what to pull
+
+
+def test_models_prints_the_configured_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENRAG_CONFIG", raising=False)
+    result = CliRunner().invoke(app, ["models"])  # no config file: the defaults
+    assert result.exit_code == 0, result.output
+    assert result.output.split() == ["llama3.1:8b", "nomic-embed-text"]
+
+    cfg = tmp_path / "custom.yaml"
+    cfg.write_text(
+        "llm: {model: qwen2.5:14b}\nembeddings: {model: mxbai-embed-large, dimensions: 1024}\n"
+    )
+    result = CliRunner().invoke(app, ["models", "--config", str(cfg)])
+    assert result.output.split() == ["qwen2.5:14b", "mxbai-embed-large"]
+
+
+def test_models_skips_providers_that_are_not_served_locally(tmp_path: Path) -> None:
+    cfg = tmp_path / "openrag.yaml"
+    cfg.write_text("llm: {provider: anthropic}\nembeddings: {provider: hash}\n")
+    result = CliRunner().invoke(app, ["models", "--config", str(cfg)])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == ""  # nothing for Ollama to pull
+
+    cfg.write_text(
+        "llm: {base_url: 'https://api.openai.com/v1', model: gpt-5}\n"
+        "embeddings: {base_url: 'https://api.openai.com/v1', model: text-embedding-3-small,"
+        " dimensions: 1536}\n"
+    )
+    result = CliRunner().invoke(app, ["models", "--config", str(cfg)])
+    assert result.output.strip() == ""  # hosted models aren't pulled
+
+
+def test_models_with_a_bad_config_exits_with_a_message(tmp_path: Path) -> None:
+    result = CliRunner().invoke(app, ["models", "--config", str(tmp_path / "nope.yaml")])
+    assert result.exit_code == 1 and "nope.yaml" in result.output
+    assert "Traceback" not in result.output

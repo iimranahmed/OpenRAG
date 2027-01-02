@@ -1,36 +1,49 @@
 # Copy to openrag.yaml and adjust. ${VAR} values are read from the environment.
 llm:
-  # Writes answers for /v1/query. Without credentials /v1/query returns 503; search works.
-  provider: anthropic            # anthropic | openai (any OpenAI-compatible API)
-  model: claude-sonnet-5-5
-  effort: medium                 # Anthropic: low | medium | high | xhigh | max
-  fallbacks: true                # Anthropic: server-side fallback if the model declines
+  # Writes answers for /v1/query. Default: a local model served by Ollama on this machine,
+  # no API key, nothing leaves the machine (make models pulls it). Search and sync work
+  # without it; /v1/query returns 503 with the fix if the model isn't running or pulled.
+  provider: openai               # openai = any OpenAI-compatible server (Ollama, vLLM, OpenAI)
+  model: llama3.1:8b
+  base_url: ${OLLAMA_BASE_URL}   # empty = http://localhost:11434/v1; Docker sets the host's
+  api_key_env: ""                # "" for keyless local servers
+  timeout_seconds: 300           # a CPU-only machine takes ~1 min per answer; lower with a GPU
+  context_tokens: 16384          # the model's context window: start Ollama with
+                                 # OLLAMA_CONTEXT_LENGTH=16384 (its default is smaller)
   max_tokens: 4096
-  timeout_seconds: 30
   max_retries: 1
-  temperature: 0.1               # OpenAI-compatible only (Claude models reject it)
-  # Local or other OpenAI-compatible model instead:
-  # provider: openai
-  # model: llama3.1
-  # base_url: http://localhost:11434/v1
-  # api_key_env: ""              # env var holding the key; "" for keyless local servers
+  temperature: 0.1
   # token_param: max_tokens       # newer OpenAI reasoning models: max_completion_tokens
   # send_temperature: true        # false for models that reject temperature
+  #
+  # Claude instead (set ANTHROPIC_API_KEY in .env, or `ant auth login` outside Docker):
+  # provider: anthropic
+  # model: claude-sonnet-5-5
+  # effort: medium               # low | medium | high | xhigh | max
+  # fallbacks: true              # server-side fallback if the model declines
+  # timeout_seconds: 60
 
 generation:
   max_passages: 8                # retrieved passages sent to the model, most relevant first
   max_context_chars: 24000
 
 embeddings:
-  # "hash" works offline with no API key but only matches words, not meaning (dev only).
-  provider: hash
-  dimensions: 256
-  # Any OpenAI-compatible endpoint (OpenAI, Azure, Ollama, vLLM, ...):
+  # Default: nomic-embed-text served by Ollama on this machine (make models pulls it).
+  provider: openai               # openai (any OpenAI-compatible server) | hash (offline, tests)
+  model: nomic-embed-text
+  dimensions: 768
+  base_url: ${OLLAMA_BASE_URL}   # empty = http://localhost:11434/v1
+  api_key_env: ""
+  send_dimensions: false         # nomic-embed-text has a fixed size
+  timeout_seconds: 120
+  # A hosted model instead. Changing the embedding model needs a new (or dropped)
+  # vector_store.table and a re-sync:
   # provider: openai
   # model: text-embedding-3-small
   # dimensions: 1536
   # base_url: https://api.openai.com/v1
   # api_key_env: OPENAI_API_KEY
+  # send_dimensions: true
   # batch_size: 128
 
 reranker:

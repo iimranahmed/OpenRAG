@@ -18,7 +18,10 @@ ANYONE = Principal(user_id="anyone")
 
 
 async def answerer_for(
-    sources: list[SourceConfig], llm: FakeLLM, gen: GenerationConfig | None = None
+    sources: list[SourceConfig],
+    llm: FakeLLM,
+    gen: GenerationConfig | None = None,
+    context_chars: int | None = None,
 ) -> Answerer:
     vec, kw = InMemoryVectorStore(HashEmbedder()), InMemoryKeywordStore()
     for src in sources:
@@ -28,6 +31,7 @@ async def answerer_for(
         llm,
         {s.name: s.type for s in sources},
         gen or GenerationConfig(),
+        context_chars=context_chars,
     )
 
 
@@ -156,3 +160,43 @@ async def test_small_source_is_not_crowded_out_by_a_big_one(tmp_path: Path) -> N
     prompt = llm.calls[0][1]
     assert "vault team" in prompt and prompt.count("<passage>") == 1  # only the small source
     assert [c.document_id for c in answer.citations] == ["small:answer.md"]
+
+
+# --- Spec 014 US2 (#32): passages sized to the model's context window
+
+
+def test_default_budget_is_unchanged_and_a_small_window_shrinks_it() -> None:
+    from openrag.core.config import PROMPT_ALLOWANCE_TOKENS, LLMConfig
+    from openrag.generation.answerer import passage_char_budget
+
+    assert passage_char_budget(GenerationConfig(), LLMConfig()) == 24_000
+    small = LLMConfig(context_tokens=1024 + PROMPT_ALLOWANCE_TOKENS + 600, max_tokens=1024)
+    assert passage_char_budget(GenerationConfig(), small) == 600 * 3
+
+
+async def test_small_budget_sends_fewer_passages(tmp_path: Path) -> None:
+    for i in range(12):
+        (tmp_path / f"doc{i:02d}.md").write_text(
+            f"# Doc {i}\n\nledger reconciliation note {i} " + "x" * 200
+        )
+    wide, narrow = FakeLLM("Notes [1]."), FakeLLM("Notes [1].")
+    gen = GenerationConfig(max_passages=12)
+    await (await answerer_for([files("docs", tmp_path)], wide, gen)).answer("ledger", ANYONE)
+    a = await answerer_for([files("docs", tmp_path)], narrow, gen, context_chars=600)
+    await a.answer("ledger", ANYONE)
+    assert 1 <= narrow.calls[0][1].count("<passage>") < wide.calls[0][1].count("<passage>")
+
+
+async def test_trimmed_prompt_still_holds_only_what_the_caller_may_see(
+    two_sources: tuple[Path, Path],
+) -> None:
+    from conftest import PUBLIC_TEXT, RESTRICTED_TEXT
+
+    restricted, public = two_sources
+    sources = [files("ledger", restricted, groups=["payments"]), files("lunch", public)]
+    llm = FakeLLM("Lunch [1].")
+    a = await answerer_for(sources, llm, context_chars=1000)
+    await a.answer("ledger reconciliation payments vault lunch menu", Principal(user_id="bob"))
+    prompt = llm.calls[0][1]
+    assert RESTRICTED_TEXT not in prompt and "ledger" not in prompt.split("Question:")[0]
+    assert PUBLIC_TEXT in prompt

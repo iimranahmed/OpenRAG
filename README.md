@@ -241,7 +241,8 @@ Security is a core design goal, not an add-on.
 - Docker & Docker Compose
 - Python 3.11+
 - Node.js 20+ (for the web UI)
-- API key for an LLM/embedding provider, **or** a locally hosted model
+- [Ollama](https://ollama.com/download) for the default local models (no API key, nothing
+  leaves your machine), **or** an API key for Claude or another hosted model
 
 ### Quick start (local development)
 
@@ -255,17 +256,77 @@ make install
 
 # 3. Configure
 cp .env.example .env
-cp openrag.yaml.example openrag.yaml   # edit sources and providers
+cp openrag.yaml.example openrag.yaml   # edit sources; local models by default
 
-# 4. Run the checks (test-integration starts a throwaway pgvector container)
+# 4. Local models: start Ollama with a 16k context window, then pull the two models
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve   # or set it for the Ollama app; see below
+make models                                # llama3.1:8b (answers), nomic-embed-text (search)
+
+# 5. Run the checks (no model server needed; test-integration starts a throwaway
+#    pgvector container)
 make test lint typecheck
 make test-integration
 
-# 5. Start the API (http://localhost:8000/docs)
+# 6. Start the API (http://localhost:8000/docs)
 make api
 ```
 
+`make help` lists the other targets.
+
+### Local models (default)
+
+Out of the box OpenRAG answers with **`llama3.1:8b`** and embeds with
+**`nomic-embed-text`** (768 dimensions), both served by [Ollama](https://ollama.com/download)
+running natively on your machine: no API key, and no document, question or answer leaves
+it. Without Ollama, `make models` prints how to install it (the macOS app or release
+archive needs no Homebrew or admin rights).
+
+- **Context window.** Ollama's default window is smaller than the prompts OpenRAG builds,
+  and Ollama cuts longer prompts without saying so. Start it with
+  `OLLAMA_CONTEXT_LENGTH=16384` (matching `llm.context_tokens`). OpenRAG sizes prompts to
+  `llm.context_tokens`, and if a reply shows the server cut the prompt anyway, `/v1/query`
+  returns 502 naming the setting instead of an answer. The check estimates what it sent
+  without the model's tokenizer, so a cut of less than about 40% can go unnoticed: keep
+  the two settings in step.
+- **Speed.** On a Mac with Apple silicon answers take seconds. On a CPU-only machine they
+  take about a minute (40–80 s measured on an Intel Mac), plus loading the model on the
+  first request; `llm.timeout_seconds` defaults to 300 for that. Lower it on a GPU.
+- **Quality.** An 8B model is well behind Claude or other hosted frontier models: it can
+  paraphrase a passage wrongly even when the right one was found and cited. Use a larger
+  local model if your hardware allows (`llm.model`, then `make models`), or switch to
+  Claude (below).
+- **Docker.** `make up` points the API container at Ollama on the host
+  (`http://host.docker.internal:11434/v1`, via `OLLAMA_BASE_URL`). On Linux, Ollama listens
+  on 127.0.0.1 by default, which the container can't reach: start it with
+  `OLLAMA_HOST=0.0.0.0` (or the Docker bridge address). Outside Docker the address is
+  `http://localhost:11434/v1`; set `OLLAMA_BASE_URL` for Ollama elsewhere.
+- **When something isn't ready** OpenRAG says what and how to fix it: 503 "Could not reach
+  … Is Ollama running?", 503 "…run: ollama pull llama3.1:8b", 504 naming
+  `llm.timeout_seconds`. Startup and `/v1/health` never need the model; search and sync
+  need the embedding model.
+- **Claude instead:** set `llm.provider: anthropic` (the commented block in
+  `openrag.yaml.example`) and give it a key, see [Asking questions](#asking-questions-v1query).
+  In Docker it's a config change and a restart, no rebuild.
+
+#### Upgrading from the hash / Claude defaults
+
+Earlier versions defaulted to the offline `hash` embedder and to Claude.
+
+- A config that names its providers (`embeddings.provider: hash`,
+  `llm.provider: anthropic`, as the old example file did) keeps working unchanged.
+- A config that relied on the defaults now uses the local models. The chunk table was
+  built with the old embedder, so the API refuses to start and says so: drop the table
+  (or set a new `vector_store.table`) and sync again, as described under
+  [Run with Docker](#run-with-docker).
+- A config with `provider: openai` for a **hosted** OpenAI model but no `base_url` now
+  points at the local server (and fails with "Is Ollama running?"). Write
+  `base_url: https://api.openai.com/v1` and `api_key_env: OPENAI_API_KEY` explicitly.
+
 ### Try it
+
+Sync and search use the local embedding model, so start Ollama and run `make models`
+first ([Local models](#local-models-default)). To try search without any model server,
+set `embeddings: {provider: hash}` in `openrag.yaml` (it matches words, not meaning).
 
 **In the browser:** start the stack with `make up` (Postgres and the API in Docker), then
 open the interactive API page at **http://localhost:8000/docs**.
@@ -318,9 +379,9 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
   `docker compose -f deploy/docker-compose.yml restart api` to apply.
 - `./docs` is mounted at `/app/docs`. Mount more folders in `deploy/docker-compose.yml`
   to index other content.
-- To use a real embedding model, set `OPENAI_API_KEY` in `.env` and switch
-  `embeddings` in `openrag.yaml` to `provider: openai`. Changing dimensions needs a new
-  `vector_store.table`.
+- The API reaches Ollama on the host (see [Local models](#local-models-default)). To use
+  a hosted embedding model instead, uncomment that block in `openrag.yaml` and set its key
+  in `.env`. Changing the embedding model needs a new (or dropped) `vector_store.table`.
 - If the API refuses to start because the chunk table doesn't match the configuration
   (e.g. it was created before full-text search, or with another embedding model, size or
   stemming language), drop it and sync again. Tables created before OpenRAG recorded the
@@ -349,10 +410,11 @@ This starts **Postgres + pgvector** and the **API** on `http://localhost:8000`
 | **pgvector store**: HNSW cosine index, ACL filter in SQL, idempotent upserts | ✅ |
 | **Postgres full-text search** on the same table (stemming, heading boost, ACL in SQL) | ✅ |
 | Hybrid search: keyword + vector fused with Reciprocal Rank Fusion | ✅ |
-| Embeddings: any OpenAI-compatible API, or an offline hashing embedder for dev | ✅ |
+| **Local models by default**: Ollama serves answers (`llama3.1:8b`) and embeddings (`nomic-embed-text`), no API key | ✅ |
+| Embeddings: any OpenAI-compatible API (Ollama by default), or an offline hashing embedder for tests | ✅ |
 | In-memory keyword (BM25) and vector stores for dev/tests | ✅ |
 | API: `/v1/health`, `/v1/sources`, `/v1/sources/{name}/sync`, `/v1/search` | ✅ |
-| **Answer generation** (`/v1/query`): cited answers from Claude or any OpenAI-compatible model, permission-aware | ✅ |
+| **Answer generation** (`/v1/query`): cited answers from a local model (default), Claude, or any OpenAI-compatible model, permission-aware | ✅ |
 | Sync state kept with the index: restarts continue where the last sync stopped | ✅ |
 | OpenSearch keyword store, reranking, streaming answers, SSO | 🚧 planned |
 
@@ -368,15 +430,18 @@ OpenRAG is configured via environment variables and a `openrag.yaml` file.
 
 ```yaml
 llm:
-  provider: anthropic            # anthropic | openai | azure | bedrock | ollama | vllm
-  model: claude-sonnet-5-5
-  temperature: 0.1
+  provider: openai               # openai (any OpenAI-compatible server: Ollama, vLLM, OpenAI) | anthropic
+  model: llama3.1:8b             # default; Claude: provider anthropic, model claude-sonnet-5-5
+  base_url: ${OLLAMA_BASE_URL}   # empty = http://localhost:11434/v1
+  context_tokens: 16384          # match OLLAMA_CONTEXT_LENGTH
+  timeout_seconds: 300
 
 embeddings:
-  provider: openai               # any OpenAI-compatible API; "hash" for offline dev
-  model: text-embedding-3-large
-  dimensions: 3072
-  batch_size: 128
+  provider: openai               # any OpenAI-compatible server; "hash" for offline tests
+  model: nomic-embed-text
+  dimensions: 768
+  base_url: ${OLLAMA_BASE_URL}
+  batch_size: 64
 
 reranker:
   provider: local
@@ -532,17 +597,17 @@ OpenRAG retrieves the passages **you** may see, sends only those to the language
 and returns an answer whose `[n]` markers each point to a cited document. If the sources
 don't cover the question, it says so instead of guessing.
 
-**Setup:** the default model is Claude (`llm.provider: anthropic`). Give it credentials:
+**Setup:** the default model runs locally in Ollama, see
+[Local models](#local-models-default). To use Claude instead, set `llm.provider: anthropic`
+(the commented block in `openrag.yaml.example`) and give it credentials:
 
 ```bash
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
 In Docker, put `ANTHROPIC_API_KEY=...` in `.env` (the image includes the Anthropic SDK;
-for local installs use `pip install -e ".[anthropic]"`). To keep data on your own
-machines, point `llm` at a local OpenAI-compatible model (Ollama, vLLM): see
-`openrag.yaml.example`. Without credentials `/v1/query` returns 503; search and sync keep
-working.
+for local installs use `pip install -e ".[anthropic]"`). Without credentials `/v1/query`
+returns 503; search and sync keep working.
 
 **Example request**
 
@@ -571,7 +636,9 @@ curl -X POST http://localhost:8000/v1/query \
 | 200 | An answer, or "I couldn't find an answer to that in the sources available to you." with no citations |
 | 400 | `"stream": true` (not supported yet, [#30](https://github.com/iimranahmed/OpenRAG/issues/30)), or an unknown name in `sources` |
 | 422 | Empty or over-long question (max 2,000 characters), or the model declined to answer |
-| 502 / 503 / 504 | The model provider failed or cut the answer off / isn't configured or is busy / timed out (never a partial answer) |
+| 502 | The model provider failed, cut the answer off, or the server cut the prompt (raise `OLLAMA_CONTEXT_LENGTH`); never a partial answer |
+| 503 | The model isn't configured, is busy, can't be reached ("Is Ollama running?") or isn't pulled ("run: ollama pull …"); or the embedding model isn't ready |
+| 504 | The model didn't answer within `llm.timeout_seconds` |
 
 Citation titles and links come from metadata written at sync time: after upgrading, sync
 your sources again to get links. Details: [the `/v1/query` contract](specs/003-answer-generation/contracts/query-api.md)

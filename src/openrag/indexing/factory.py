@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+import httpx
+
 from openrag.core.config import EmbeddingConfig, OpenRAGConfig
 from openrag.core.interfaces import ChunkStore, Embedder, Searcher, SyncStateStore
 from openrag.embeddings import HashEmbedder, OpenAICompatibleEmbedder
@@ -29,7 +31,10 @@ class Index:
     sync_state: SyncStateStore = field(default_factory=InMemorySyncState)
 
 
-def build_embedder(config: EmbeddingConfig) -> Embedder:
+def build_embedder(
+    config: EmbeddingConfig, transport: httpx.AsyncBaseTransport | None = None
+) -> Embedder:
+    """``transport`` replaces the network in tests (spec 014: no test reaches a server)."""
     if config.provider == "hash":
         return HashEmbedder(config.dimensions)
     if config.provider == "openai":
@@ -41,6 +46,8 @@ def build_embedder(config: EmbeddingConfig) -> Embedder:
             base_url=config.base_url,
             batch_size=config.batch_size,
             send_dimensions=config.send_dimensions,
+            timeout_seconds=config.timeout_seconds,
+            transport=transport,
         )
     raise ValueError(f"Unknown embeddings provider '{config.provider}'")
 

@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Annotated, NoReturn
 
+import httpx
 import typer
 from pydantic import ValidationError
 
@@ -20,6 +21,8 @@ from openrag.embeddings import HashEmbedder
 from openrag.indexing import InMemoryKeywordStore, InMemoryVectorStore
 from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import ingest
+
+OLLAMA_PORT = 11434  # Ollama's port; `openrag models` lists the models it must serve
 
 app = typer.Typer(help="OpenRAG: permission-aware RAG over your organization's knowledge.")
 
@@ -60,6 +63,27 @@ def sources(
         _fail(str(exc))
     for s in cfg.sources:
         typer.echo(f"{s.name}\t{s.type}")
+
+
+def _served_by_ollama(provider: str, base_url: str) -> bool:
+    return provider == "openai" and httpx.URL(base_url).port == OLLAMA_PORT
+
+
+@app.command()
+def models(
+    config: Annotated[
+        Path | None, typer.Option(help="Config file (default: $OPENRAG_CONFIG or openrag.yaml)")
+    ] = None,
+) -> None:
+    """Print the chat and embedding models a local Ollama server must have (used by
+    `make models`). Models of other providers (Claude, hosted APIs, hash) are left out."""
+    try:
+        cfg = load_config(config)
+    except (ConfigFileError, ValidationError) as exc:
+        _fail(str(exc))
+    for model_config in (cfg.llm, cfg.embeddings):
+        if _served_by_ollama(model_config.provider, model_config.base_url):
+            typer.echo(model_config.model)
 
 
 @app.command()

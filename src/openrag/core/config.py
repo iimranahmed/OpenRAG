@@ -37,32 +37,90 @@ class ModelConfig(BaseModel):
     batch_size: int = 64
 
 
+# The local model server (Ollama) used by default (spec 014, ADR 0012).
+LOCAL_MODEL_URL = "http://localhost:11434/v1"
+# Tokens kept free in the context window for the system prompt, the question and the
+# document framing, on top of llm.max_tokens for the answer (spec 014 research R4).
+PROMPT_ALLOWANCE_TOKENS = 2048
+# At least this many tokens of passages must fit, or llm.context_tokens is too small.
+MIN_PASSAGE_TOKENS = 512
+
+
+def _provider_defaults(
+    data: Any, provider_default: str, defaults: Mapping[str, Mapping[str, Any]]
+) -> Any:
+    """Fill settings the file leaves out with the defaults of the provider it names, and
+    treat an empty ``base_url`` (e.g. an unset ``${OLLAMA_BASE_URL}``) as not set.
+    Values written in the file always win (spec 014 FR-005)."""
+    if not isinstance(data, Mapping):
+        return data
+    data = dict(data)
+    if data.get("base_url") in ("", None):
+        data.pop("base_url", None)
+    for key, value in defaults.get(data.get("provider", provider_default), {}).items():
+        data.setdefault(key, value)
+    return data
+
+
 class EmbeddingConfig(ModelConfig):
-    provider: str = "hash"  # hash (offline, dev only) | openai (any OpenAI-compatible API)
-    model: str = "hash"
-    dimensions: int = 256
-    base_url: str = "https://api.openai.com/v1"
-    api_key_env: str = "OPENAI_API_KEY"
-    send_dimensions: bool = True  # set false for models/servers that reject `dimensions`
+    # openai = any OpenAI-compatible API, by default the local Ollama server (spec 014);
+    # hash = offline word hashing for tests and offline use (matches words, not meaning).
+    provider: str = "openai"
+    model: str = "nomic-embed-text"
+    dimensions: int = 768
+    base_url: str = LOCAL_MODEL_URL
+    api_key_env: str = ""  # env var holding the key; "" for keyless local servers
+    send_dimensions: bool = False  # nomic-embed-text has a fixed size; true for hosted models
+    timeout_seconds: float = Field(default=120.0, gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _defaults_for_provider(cls, data: Any) -> Any:
+        return _provider_defaults(data, "openai", {"hash": {"model": "hash", "dimensions": 256}})
 
 
 class LLMConfig(ModelConfig):
     """The language model that writes answers (spec 003, data-model.md ModelConfig)."""
 
-    provider: Literal["anthropic", "openai"] = "anthropic"  # openai = any OpenAI-compatible API
-    model: str = "claude-sonnet-5-5"
+    # openai = any OpenAI-compatible API, by default the local Ollama server (spec 014).
+    provider: Literal["anthropic", "openai"] = "openai"
+    model: str = "llama3.1:8b"
     max_tokens: int = Field(default=4096, ge=1)
-    timeout_seconds: float = Field(default=30.0, gt=0)
+    # The model's context window in tokens. Prompts are sized to fit it, and a reply that
+    # shows the server cut the prompt is an error (spec 014). For Ollama, start the server
+    # with OLLAMA_CONTEXT_LENGTH at least this large.
+    context_tokens: int = Field(default=16384, ge=1)
+    # Local models on a CPU take about a minute per answer, plus loading the model on the
+    # first request (spec 014); lower it on GPU machines or with hosted models.
+    timeout_seconds: float = Field(default=300.0, gt=0)
     max_retries: int = Field(default=1, ge=0)
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"  # Anthropic only
     fallbacks: bool = True  # Anthropic only: server-side refusal fallbacks
     # temperature (inherited) is sent to OpenAI-compatible endpoints only.
-    base_url: str = "https://api.openai.com/v1"  # OpenAI-compatible only
-    api_key_env: str = "OPENAI_API_KEY"  # OpenAI-compatible only; "" for keyless local servers
+    base_url: str = LOCAL_MODEL_URL  # OpenAI-compatible only; "" means this default
+    api_key_env: str = ""  # OpenAI-compatible only: env var holding the key; "" = keyless
     # OpenAI-compatible only: newer OpenAI reasoning models want max_completion_tokens and
     # reject temperature; Ollama and vLLM use max_tokens (review of #31).
     token_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     send_temperature: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _defaults_for_provider(cls, data: Any) -> Any:
+        # Claude's context window is far larger than a local model's.
+        anthropic = {"model": "claude-sonnet-5-5", "context_tokens": 200_000}
+        return _provider_defaults(data, "openai", {"anthropic": anthropic})
+
+    @model_validator(mode="after")
+    def _window_fits_the_answer(self) -> LLMConfig:
+        needed = self.max_tokens + PROMPT_ALLOWANCE_TOKENS + MIN_PASSAGE_TOKENS
+        if self.context_tokens < needed:
+            raise ValueError(
+                f"llm.context_tokens ({self.context_tokens}) must be at least {needed}: "
+                f"llm.max_tokens ({self.max_tokens}) for the answer, plus "
+                f"{PROMPT_ALLOWANCE_TOKENS + MIN_PASSAGE_TOKENS} for the question and passages"
+            )
+        return self
 
 
 class GenerationConfig(BaseModel):
