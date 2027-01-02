@@ -26,7 +26,9 @@ table `<chunk table>_sync_state` next to the chunk table.
 - One sync per source at a time, across instances, through a session-level advisory lock
   keyed on (table, source), held for the sync on its own connection outside the pool;
   a second request gets `423`. The lock dies with its connection, so a crashed instance
-  can't leave a source locked.
+  can't leave a source locked. That connection is idle until the save, so it turns off
+  `idle_session_timeout` (Postgres 14+) and uses TCP keepalives: otherwise a server or
+  proxy dropping idle sessions would lose the lock and the sync's progress (#53).
 - The state is saved over the lock's connection, after checking the chunk table is the
   one the sync started with. A sync that lost its lock, or whose index was rebuilt
   meanwhile, saves nothing and reports `503` (review of #36).
@@ -45,7 +47,8 @@ table `<chunk table>_sync_state` next to the chunk table.
 - State of sources removed from the config stays until cleanup lands (#6).
 - A sync holds one extra database connection (the lock) for its duration, outside the
   pool, so many syncs at once can't starve searches. Postgres' `max_connections` is the
-  limit instead.
+  limit instead: when it refuses the lock's connection, the sync doesn't start and
+  returns `503` naming `max_connections` (#53).
 - Concurrent syncs of one source are refused, not queued: callers retry.
 
 ## Alternatives considered
