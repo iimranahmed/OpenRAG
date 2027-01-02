@@ -165,17 +165,17 @@ settings are not applied. Sync it: the listing says they are.
   so no extra protection is needed here.
 - When spec 016 adds the sync account to the fingerprint, a changed account is reported
   the same way, with no change to this feature.
-- Decision pending confirmation: Should OpenRAG sync not-applied sources automatically
+- Confirmed by the user (2027-01-02): Should OpenRAG sync not-applied sources automatically
   after startup? → chosen **no, report only** (alternatives: an opt-in setting that syncs
   them after startup; always sync them). Automatic syncs at startup change data, cost
   embedding calls on every instance, and need coordination between instances; it can be
   a follow-up issue.
-- Decision pending confirmation: What should the listing show? → chosen **a yes/no
+- Confirmed by the user (2027-01-02): What should the listing show? → chosen **a yes/no
   "settings applied" field per source** (alternatives: an `access_applied` yes/no as the
   issue suggests, which would be misleading when only other settings changed; a status
   with three values: applied, settings changed, never synced). The reason is already
   visible: no last sync means never synced.
-- Decision pending confirmation: Should content of a not-applied source be hidden from
+- Confirmed by the user (2027-01-02): Should content of a not-applied source be hidden from
   search until it is synced? → chosen **no, warn only** (alternatives: hide such sources
   from search and answers until synced, closing the exposure window at the cost of
   availability, and of hiding everything after an upgrade; refuse to start). The issue

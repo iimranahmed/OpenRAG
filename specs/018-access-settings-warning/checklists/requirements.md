@@ -31,8 +31,8 @@
 
 ## Notes
 
-- Three questions were decided without the user and are recorded in the spec's
-  Assumptions as "Decision pending confirmation" (automatic sync at startup, shape of
-  the listing field, hiding not-applied content from search).
+- Three questions (automatic sync at startup, shape of the listing field, hiding
+  not-applied content from search) were confirmed by the user on 2027-01-02 with the
+  recommended option; see the spec's Assumptions.
 - The spec names the existing settings fingerprint and the sources listing because the
   feature is defined by them (spec 006); no new technology is introduced.
