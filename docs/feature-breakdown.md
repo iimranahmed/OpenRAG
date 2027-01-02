@@ -114,6 +114,7 @@ nothing should be exposed beyond a developer machine without it.
 | Idempotent upserts; incremental sync with a cursor | ✅ | |
 | Embedders: offline hashing (dev), OpenAI-compatible API | ✅ | |
 | Sync state persisted with the index across restarts | ✅ | #5 (spec 006) |
+| Warn when a source's settings (access included) aren't applied by a sync yet | ✅ | #24 (spec 018) |
 | Remove chunks of documents deleted at the source | ⬜ | #6 |
 | Background / scheduled sync workers | ⬜ | _none yet_ |
 
