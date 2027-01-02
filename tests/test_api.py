@@ -431,7 +431,7 @@ def pg_app(
     table: str, sources: list[SourceConfig], keyword: str = "postgres", **kw: object
 ) -> TestClient:
     assert PG_URL
-    cfg = OpenRAGConfig(
+    cfg = hash_config(
         sources=sources,
         vector_store=StoreConfig(type="pgvector", url=PG_URL, table=table),
         keyword_store=StoreConfig(type=keyword),
@@ -478,7 +478,7 @@ def test_failed_sync_keeps_the_stored_state(
     c = (
         pg_app(pg_table, sources, raise_server_exceptions=False)
         if backend == "pgvector"
-        else TestClient(create_app(OpenRAGConfig(sources=sources)), raise_server_exceptions=False)
+        else TestClient(create_app(hash_config(sources=sources)), raise_server_exceptions=False)
     )
     with c:
         c.post("/v1/sources/docs/sync")
@@ -541,7 +541,7 @@ def test_sources_show_the_last_sync(docs_dir: Path, pg_table: str, backend: str)
     def app(sources: list[SourceConfig]) -> TestClient:
         if backend == "pgvector":
             return pg_app(pg_table, sources)
-        return TestClient(create_app(OpenRAGConfig(sources=sources)))
+        return TestClient(create_app(hash_config(sources=sources)))
 
     sources = [files_source(docs_dir), files_source(docs_dir, name="later")]
     with app(sources) as c:
@@ -691,7 +691,7 @@ def test_new_indexing_version_means_one_full_sync(
     with (
         pg_app(pg_table, sources)
         if backend == "pgvector"
-        else TestClient(create_app(OpenRAGConfig(sources=sources)))
+        else TestClient(create_app(hash_config(sources=sources)))
     ) as c:
         everything = c.post("/v1/sources/docs/sync").json()["documents"]
         assert c.post("/v1/sources/docs/sync").json()["documents"] == 0
@@ -724,7 +724,7 @@ def test_future_dated_file_does_not_hide_later_edits(tmp_path: Path) -> None:
     ahead = time.time() + 86_400
     os.utime(future, (ahead, ahead))
     (docs / "plain.md").write_text("plain")
-    with TestClient(create_app(OpenRAGConfig(sources=[files_source(docs)]))) as c:
+    with TestClient(create_app(hash_config(sources=[files_source(docs)]))) as c:
         cursor = c.post("/v1/sources/docs/sync").json()["cursor"]
         assert float(cursor.split("|", 1)[0]) <= time.time()
         edited = docs / "plain.md"
@@ -751,7 +751,7 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
             raise SyncInProgress(source)
 
     app = create_app(
-        OpenRAGConfig(sources=[files_source(docs_dir), files_source(tmp_path / "gone", "gone")])
+        hash_config(sources=[files_source(docs_dir), files_source(tmp_path / "gone", "gone")])
     )
     with TestClient(app) as c:
         assert c.post("/v1/sources/gone/sync").status_code == 409
@@ -847,7 +847,6 @@ def test_embedding_server_down_is_503_on_sync_search_and_query(
     from conftest import FakeLLM
 
     import openrag.indexing.factory as factory
-    from openrag.core.config import OpenRAGConfig
 
     monkeypatch.setattr(factory, "build_embedder", lambda config: _DownEmbedder())
     src = SourceConfig(
@@ -858,7 +857,7 @@ def test_embedding_server_down_is_503_on_sync_search_and_query(
     )
     llm = FakeLLM("x [1].")
     # Default embeddings (the local server); startup must not contact it (FR-010).
-    with TestClient(create_app(OpenRAGConfig(sources=[src]), llm=llm)) as c:
+    with TestClient(create_app(hash_config(sources=[src]), llm=llm)) as c:
         assert c.get("/v1/health").status_code == 200
         sync = c.post("/v1/sources/docs/sync")
         search = c.post("/v1/search", json={"query": "retry policy"})
