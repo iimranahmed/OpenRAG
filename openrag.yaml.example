@@ -33,9 +33,13 @@ embeddings:
   # api_key_env: OPENAI_API_KEY
   # batch_size: 128
 
-reranker:
-  provider: local
-  model: bge-reranker-v2-m3
+# Optional cross-encoder reranker, applied after hybrid fusion. Off unless set here.
+# Any OpenAI-compatible /rerank endpoint (a local cross-encoder server works too).
+# reranker:
+#   provider: openai
+#   model: bge-reranker-v2-m3
+#   base_url: http://localhost:8080/v1
+#   api_key_env: ""           # "" for a server that needs no key
 
 vector_store:
   type: pgvector               # pgvector | memory

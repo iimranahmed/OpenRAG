@@ -754,3 +754,57 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+# --- Spec 009 (#10): a reranker failure is a clear error, not a silent fallback -----------
+
+
+def test_reranker_failure_returns_a_clear_error(tmp_path: Path) -> None:
+    from openrag.retrieval import RerankError
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("# Retry\n\nretry policy exponential backoff")
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(folder)},
+        access=AccessConfig(public=True),
+    )
+
+    class Failing:
+        async def rerank(self, query, chunks, top_k):  # type: ignore[no-untyped-def]
+            raise RerankError("Reranker 'm' failed (503); try again")
+
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        assert c.post("/v1/sources/docs/sync").status_code == 200
+        c.app.state.retriever.reranker = Failing()  # type: ignore[attr-defined]
+        r = c.post("/v1/search", json={"query": "retry policy"})
+        assert r.status_code == 502
+        assert "Reranker" in r.json()["detail"]
+
+
+def test_reranker_failure_on_query_is_also_a_clear_error(tmp_path: Path) -> None:
+    """/v1/query retrieves too, so a reranker failure there must not be a bare 500."""
+    from openrag.retrieval import RerankError
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("# Retry\n\nretry policy exponential backoff")
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(folder)},
+        access=AccessConfig(public=True),
+    )
+
+    class Failing:
+        async def rerank(self, query, chunks, top_k):  # type: ignore[no-untyped-def]
+            raise RerankError("Reranker 'm' failed (503); try again")
+
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        assert c.post("/v1/sources/docs/sync").status_code == 200
+        c.app.state.retriever.reranker = Failing()  # type: ignore[attr-defined]
+        r = c.post("/v1/query", json={"question": "retry policy"})
+        assert r.status_code == 502
+        assert "Reranker" in r.json()["detail"]

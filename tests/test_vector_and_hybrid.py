@@ -165,3 +165,123 @@ async def test_document_chunks_filters_by_acl_and_orders_by_position() -> None:
         assert await store.document_chunks("docs:secret", Principal(user_id="bob")) == []
         assert len(await store.document_chunks("docs:secret", MEMBER)) == 1
         assert await store.document_chunks("docs:missing", Principal(user_id="bob")) == []
+
+
+# --- Spec 009 (#10): reranking after fusion ---------------------------------------------
+
+
+class _FakeReranker:
+    """Records what it was given and returns a chosen order."""
+
+    def __init__(self, order: list[str] | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.order = order
+
+    async def rerank(self, query: str, chunks, top_k: int):  # type: ignore[no-untyped-def]
+        self.calls.append([c.chunk.id for c in chunks])
+        ordered = list(chunks)
+        if self.order is not None:
+            by_id = {c.chunk.id: c for c in chunks}
+            ordered = [by_id[cid] for cid in self.order if cid in by_id]
+        return ordered[:top_k]
+
+
+async def test_reranker_reorders_the_fused_result_and_caps_at_rerank_top_k() -> None:
+    stores = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
+    for s in stores:
+        await s.upsert(CHUNKS)
+    reranker = _FakeReranker(order=["2", "1"])
+    retriever = HybridRetriever(stores, reranker=reranker, rerank_top_k=2)
+    hits = await retriever.search("retry policy", Principal(user_id="eve", groups={"sre"}), 10)
+    assert [h.chunk.id for h in hits] == ["2", "1"]
+    assert reranker.calls and len(reranker.calls[0]) == 3  # all visible candidates
+
+
+async def test_without_a_reranker_results_are_unchanged() -> None:
+    stores = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
+    for s in stores:
+        await s.upsert(CHUNKS)
+    baseline = await HybridRetriever(stores).search(
+        "retry policy", Principal(user_id="eve", groups={"sre"}), 2
+    )
+    no_rerank = await HybridRetriever(stores, reranker=None).search(
+        "retry policy", Principal(user_id="eve", groups={"sre"}), 2
+    )
+    assert [h.chunk.id for h in no_rerank] == [h.chunk.id for h in baseline]
+
+
+async def test_reranker_cap_is_the_smaller_of_top_k_and_candidates() -> None:
+    stores = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
+    for s in stores:
+        await s.upsert(CHUNKS)
+    reranker = _FakeReranker()
+    hits = await HybridRetriever(stores, reranker=reranker, rerank_top_k=8).search(
+        "retry policy", Principal(user_id="eve", groups={"sre"}), 10
+    )
+    assert [h.chunk.id for h in hits] == ["1", "2", "3"]  # all candidates; no padding
+
+
+async def test_empty_candidates_do_not_call_the_reranker() -> None:
+    reranker = _FakeReranker()
+    retriever = HybridRetriever([], reranker=reranker, rerank_top_k=5)
+    assert await retriever.search("anything", Principal(user_id="bob"), 5) == []
+    assert reranker.calls == []
+
+
+async def test_outside_reranker_sees_only_visible_candidates(
+    two_sources: tuple[Path, Path],
+) -> None:
+    """FR-004: the reranker only sees what the caller may see (Principle I)."""
+    restricted, public = two_sources
+    vec, kw = InMemoryVectorStore(HashEmbedder()), InMemoryKeywordStore()
+    for src in (
+        files_source("ledger", restricted, users=["alice"], groups=["payments"]),
+        files_source("lunch", public, public=True),
+    ):
+        await ingest(build_connector(src), TextChunker(), [vec, kw])
+    reranker = _FakeReranker()
+    retriever = HybridRetriever([vec, kw], reranker=reranker, rerank_top_k=8)
+    hits = await retriever.search("ledger reconciliation payments vault", OUTSIDER, 10)
+    assert not any(RESTRICTED_TEXT in h.chunk.content for h in hits)
+    seen = " ".join(reranker.calls[0])
+    assert seen and seen.startswith("lunch:")  # document ids only from the public source
+    assert all("ledger:" not in cid for cid in reranker.calls[0])
+
+
+# --- Review of #39: the reranker sees the whole candidate pool, not just top_k ------------
+
+
+async def test_reranker_can_promote_a_candidate_ranked_below_top_k() -> None:
+    """With top_k=1 the reranker must still see the other candidates and be able to
+    promote one of them (review of #39, item 1)."""
+    stores = [InMemoryKeywordStore(), InMemoryVectorStore(HashEmbedder())]
+    for s in stores:
+        await s.upsert(CHUNKS)
+    reranker = _FakeReranker(order=["3"])  # the candidate the fusion ranked last
+    retriever = HybridRetriever(stores, reranker=reranker, rerank_top_k=1)
+    hits = await retriever.search("retry policy", Principal(user_id="eve", groups={"sre"}), 1)
+    assert [h.chunk.id for h in hits] == ["3"]
+    assert len(reranker.calls[0]) == 3  # the whole visible pool was sent, not just 1
+
+
+def test_reranker_config_requires_a_base_url() -> None:
+    """OpenAI has no /rerank endpoint, so base_url has no default (review of #39, item 5)."""
+    from pydantic import ValidationError
+
+    from openrag.core.config import RerankerConfig
+
+    with pytest.raises(ValidationError):
+        RerankerConfig()  # type: ignore[call-arg]
+    cfg = RerankerConfig(base_url="http://localhost:8080/v1")
+    assert cfg.base_url == "http://localhost:8080/v1"
+
+
+def test_reranker_config_rejects_an_unknown_provider() -> None:
+    """An old `provider: local` config is a clear config error at load, not a startup
+    traceback (review of #39, item 2)."""
+    from pydantic import ValidationError
+
+    from openrag.core.config import RerankerConfig
+
+    with pytest.raises(ValidationError, match="Unknown reranker provider 'local'"):
+        RerankerConfig(provider="local", base_url="http://localhost:8080/v1")

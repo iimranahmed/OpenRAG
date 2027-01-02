@@ -38,13 +38,21 @@ from openrag.generation.errors import (
 )
 from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
-from openrag.retrieval import HybridRetriever
+from openrag.retrieval import HybridRetriever, RerankError, build_reranker
 from openrag.worker.pipeline import SyncResult, ingest, source_settings
 
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1)
-    top_k: int = Field(default=10, ge=1, le=100)
+    top_k: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description=(
+            "How many results to return. When a reranker is configured the result "
+            "count is capped at retrieval.rerank_top_k (default 8), whatever top_k says."
+        ),
+    )
 
 
 class QueryRequest(BaseModel):
@@ -119,11 +127,19 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                     await store.close()
             if hasattr(llm, "close"):
                 await llm.close()
+            if getattr(app.state, "reranker", None) is not None:
+                await app.state.reranker.close()
 
     app = FastAPI(title="OpenRAG", version=__version__, lifespan=lifespan)
     app.state.config = config
     app.state.writers = index.writers
-    app.state.retriever = HybridRetriever(index.searchers, config.retrieval.top_k)
+    app.state.reranker = build_reranker(config.reranker)
+    app.state.retriever = HybridRetriever(
+        index.searchers,
+        config.retrieval.top_k,
+        reranker=app.state.reranker,
+        rerank_top_k=config.retrieval.rerank_top_k,
+    )
     app.state.answerer = Answerer(
         app.state.retriever,
         llm,
@@ -222,7 +238,10 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
     async def search(
         body: SearchRequest, request: Request, who: Annotated[Principal, Depends(principal)]
     ) -> list[ScoredChunk]:
-        return await request.app.state.retriever.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
+        try:
+            return await request.app.state.retriever.search(body.query, who, body.top_k)  # type: ignore[no-any-return]
+        except RerankError as exc:  # spec 009 FR-005: a clear error, never a silent fallback
+            raise HTTPException(502, str(exc)) from None
 
     @app.post("/v1/query")
     async def query(
@@ -241,6 +260,8 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                 raise HTTPException(400, f"Unknown source(s): {', '.join(unknown)}")
         try:
             return await answerer.answer(body.question, who, body.sources)
+        except RerankError as exc:  # retrieval runs during /v1/query too (review of #39)
+            raise HTTPException(502, str(exc)) from None
         except GenerationError as exc:  # never a partial answer (contracts/query-api.md)
             raise HTTPException(_status_for(exc), str(exc)) from None
 
