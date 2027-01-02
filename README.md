@@ -286,7 +286,10 @@ example `openrag.yaml` uses pgvector: start just the database with
 `docker compose -f deploy/docker-compose.yml up -d --wait postgres` first, or set both
 `vector_store` and `keyword_store` to `type: memory` (nothing is kept between restarts).
 
-This is the API's developer page, not an end-user search UI; that is planned in
+A simple **search page** is served at **http://localhost:8000/**: type a question and
+see the matching passages (title, snippet, score). It calls `POST /v1/search`
+with the same dev-mode identity headers, so permissions are whatever the API returns.
+The Next.js UI (chat with citations, source management) is still planned in
 [#12](https://github.com/iimranahmed/OpenRAG/issues/12).
 
 **From the command line:**
