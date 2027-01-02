@@ -143,3 +143,29 @@ async def test_repeated_index_returns_the_chunk_once() -> None:
     r = OpenAICompatibleReranker("rerank-m", client=_client([], results=results))
     out = await r.rerank("q", _hits(3), 5)
     assert [h.chunk.id for h in out] == ["c1", "c0"]
+
+
+# --- Review of #39 (second round): a rejected or missing key names the variable ----------
+
+
+async def test_rejected_key_names_the_variable_to_set() -> None:
+    """A 401 must say which API-key variable to set, not just 'try again'."""
+    r = OpenAICompatibleReranker(
+        "rerank-m",
+        client=_client([], status=401, body={"error": "invalid"}),
+        api_key="not-the-right-key",
+        api_key_env="RERANK_API_KEY",
+    )
+    with pytest.raises(
+        RerankError,
+        match=r"Reranker not configured: the provider rejected the key in RERANK_API_KEY",
+    ):
+        await r.rerank("q", _hits(2), 2)
+
+
+async def test_missing_key_is_caught_before_sending_document_text() -> None:
+    calls: list[dict[str, object]] = []
+    r = OpenAICompatibleReranker("rerank-m", client=_client(calls), api_key_env="RERANK_API_KEY")
+    with pytest.raises(RerankError, match=r"set RERANK_API_KEY"):
+        await r.rerank("q", _hits(2), 2)
+    assert calls == []  # no chunk text left the process

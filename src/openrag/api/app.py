@@ -260,6 +260,8 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
                 raise HTTPException(400, f"Unknown source(s): {', '.join(unknown)}")
         try:
             return await answerer.answer(body.question, who, body.sources)
+        except RerankError as exc:  # retrieval runs during /v1/query too (review of #39)
+            raise HTTPException(502, str(exc)) from None
         except GenerationError as exc:  # never a partial answer (contracts/query-api.md)
             raise HTTPException(_status_for(exc), str(exc)) from None
 

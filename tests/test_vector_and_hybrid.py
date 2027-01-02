@@ -166,6 +166,7 @@ async def test_document_chunks_filters_by_acl_and_orders_by_position() -> None:
         assert len(await store.document_chunks("docs:secret", MEMBER)) == 1
         assert await store.document_chunks("docs:missing", Principal(user_id="bob")) == []
 
+
 # --- Spec 009 (#10): reranking after fusion ---------------------------------------------
 
 

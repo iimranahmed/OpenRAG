@@ -29,8 +29,12 @@ class OpenAICompatibleReranker:
         api_key: str = "",
         client: httpx.AsyncClient | None = None,
         timeout: float = 30.0,
+        api_key_env: str = "",
     ) -> None:
         self.model = model
+        # The variable the key came from, so a 401 can name what to set (review of #39).
+        self.api_key_env = api_key_env
+        self._missing_key = bool(api_key_env) and not api_key
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = client or httpx.AsyncClient(
             base_url=base_url.rstrip("/"), headers=headers, timeout=timeout
@@ -42,6 +46,11 @@ class OpenAICompatibleReranker:
         """Reorder `chunks` by the reranker's score; keep at most `top_k`."""
         if not chunks:
             return []
+        if self._missing_key:  # never send document text without the configured key
+            raise RerankError(
+                f"Reranker not configured: set {self.api_key_env} "
+                '(or set reranker.api_key_env: "" for a server that needs no key)'
+            )
         body: dict[str, object] = {
             "model": self.model,
             "query": query,
@@ -52,6 +61,12 @@ class OpenAICompatibleReranker:
             response = await self._client.post("/rerank", json=body)
         except httpx.RequestError as exc:
             raise RerankError(f"Reranker '{self.model}' could not be reached: {exc}") from exc
+        if response.status_code in (401, 403):
+            raise RerankError(
+                "Reranker not configured: the provider rejected the key"
+                + (f" in {self.api_key_env}" if self.api_key_env else "")
+                + f" (reranker '{self.model}')"
+            )
         if response.status_code >= 400:
             raise RerankError(f"Reranker '{self.model}' failed ({response.status_code}); try again")
         try:
@@ -91,4 +106,9 @@ def build_reranker(config: RerankerConfig | None) -> OpenAICompatibleReranker | 
             "(any OpenAI-compatible /rerank endpoint) is implemented"
         )
     key = os.environ.get(config.api_key_env, "") if config.api_key_env else ""
-    return OpenAICompatibleReranker(model=config.model, base_url=config.base_url, api_key=key)
+    return OpenAICompatibleReranker(
+        model=config.model,
+        base_url=config.base_url,
+        api_key=key,
+        api_key_env=config.api_key_env,
+    )
