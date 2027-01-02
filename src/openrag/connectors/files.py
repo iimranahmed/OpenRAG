@@ -18,6 +18,7 @@ from openrag.connectors.errors import SourceUnavailable
 from openrag.connectors.registry import register
 from openrag.core.config import SourceConfig
 from openrag.core.models import Document, ListedItem, SkippedFile, SourceListing, SourceType
+from openrag.parsers.pdf import PdfParserUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +165,39 @@ class FilesConnector:
                 parts.append(chunk)
         return b"".join(parts)
 
+    @staticmethod
+    def _is_pdf(path: Path) -> bool:
+        return path.suffix.lower() == ".pdf"
+
+    @staticmethod
+    def _pdf_available() -> bool:
+        """Whether the optional pdf extra is installed, without importing its parser."""
+        import importlib.util
+
+        return importlib.util.find_spec("pypdf") is not None
+
+    def _read_content(self, path: Path) -> str | None:
+        """The document's text, or None when it is binary / has no text.
+
+        PDFs go through the optional pdf extra (spec 011, #9). A missing extra
+        propagates as PdfParserUnavailable so the sync fails with the install hint
+        instead of silently skipping every PDF (FR-005).
+        """
+        if self._is_pdf(path):
+            from openrag.parsers.pdf import PdfParserUnavailable, extract_text
+
+            try:
+                text = extract_text(path)
+            except PdfParserUnavailable:
+                raise
+            except OSError:  # unreadable right now, not corrupt: let the caller report it
+                raise
+            except Exception:  # corrupt or encrypted PDF: skip it, keep syncing
+                return None
+            return text if text.strip() else None
+        data = self._read_text_bytes(path)
+        return None if data is None else data.decode("utf-8", errors="replace")
+
     def access_changed(self, since: str | None) -> bool:
         """True when `since` is missing, from before access settings, or has another
         fingerprint: the indexed copies may carry other ACLs (spec 001 FR-007)."""
@@ -188,6 +222,16 @@ class FilesConnector:
                     rel.encode("utf-8")
                 except UnicodeEncodeError:  # can't be stored or shown, like fetch()
                     self._skip(rel, "unreadable", ": file name is not valid UTF-8")
+                    continue
+                if self._is_pdf(path):
+                    # A PDF is either parsed (present) or cannot be indexed at all.
+                    # Whether it has text is only known once parsed: read() decides and
+                    # the pipeline keeps the earlier copy if it cannot be read now.
+                    if not self._pdf_available():
+                        raise PdfParserUnavailable(
+                            "PDF parsing needs the pdf extra: pip install 'openrag[pdf]'"
+                        )
+                    items.append(ListedItem(path=rel, status="present"))
                     continue
                 try:
                     with path.open("rb") as f:
@@ -216,23 +260,23 @@ class FilesConnector:
                 continue
             try:
                 mtime = path.stat().st_mtime
-                data = self._read_text_bytes(path)
+                content = self._read_content(path)
             except OSError as exc:
                 self._skip(rel, "unreadable", f": {exc.strerror or exc}")
                 continue
-            if data is None:
-                self._skip(rel, "binary")
+            if content is None:
+                self._skip(rel, "binary" if not self._is_pdf(path) else "unreadable")
                 continue
-            yield self._document(path, mtime, data)
+            yield self._document(path, mtime, content)
 
-    def _document(self, path: Path, mtime: float, data: bytes) -> Document:
+    def _document(self, path: Path, mtime: float, content: str) -> Document:
         rel = self._rel(path)
         return Document(
             id=f"{self.name}:{rel}",
             source=self.source_type,
             source_name=self.name,
             title=rel,
-            content=data.decode("utf-8", errors="replace"),
+            content=content,
             url=path.as_uri(),
             mime_type=mimetypes.guess_type(path.name)[0] or "text/plain",
             metadata={"path": rel},
@@ -263,15 +307,15 @@ class FilesConnector:
                 mtime = path.stat().st_mtime
                 if mtime <= since_ts and rel not in retry and not rel.startswith(retry_dirs):
                     continue
-                data = self._read_text_bytes(path)
+                content = self._read_content(path)
             except OSError as exc:
                 self._skip(rel, "unreadable", f": {exc.strerror or exc}")
                 continue
             latest = max(latest, min(mtime, started))
-            if data is None:  # binary; also guarantees no NUL reaches the store
-                self._skip(rel, "binary")
+            if content is None:  # binary, or a PDF with no text
+                self._skip(rel, "binary" if not self._is_pdf(path) else "unreadable")
                 continue
-            yield self._document(path, mtime, data)
+            yield self._document(path, mtime, content)
         cursor = f"{latest}{_ACCESS_TAG}{self.access.fingerprint()}"
         # Unreadable paths are remembered in the cursor and checked again next time,
         # whatever their mtime: fixing permissions doesn't change it (spec 002 R4).

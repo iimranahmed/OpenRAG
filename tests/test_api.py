@@ -754,3 +754,34 @@ def test_sync_in_progress_and_unavailable_source_have_different_codes(
         r = c.post("/v1/sources/docs/sync")
         assert r.status_code == 423
         assert "already in progress" in r.json()["detail"]
+
+
+# --- Spec 011 (#9, first slice): a missing pdf extra is a clear 503, not a bare 500 --------
+
+
+def test_sync_of_a_source_with_pdfs_without_the_pdf_extra_is_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from conftest import make_pdf
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "doc.pdf").write_bytes(make_pdf(["text"]))
+    src = SourceConfig(
+        type=SourceType.FILES,
+        name="docs",
+        options={"path": str(folder), "include": ["**/*.pdf"]},
+        access=AccessConfig(public=True),
+    )
+    for name in [m for m in sys.modules if m == "pypdf" or m.startswith("pypdf.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "pypdf", None)
+    monkeypatch.setattr(
+        "openrag.connectors.files.FilesConnector._pdf_available", staticmethod(lambda: False)
+    )
+    with TestClient(create_app(OpenRAGConfig(sources=[src]))) as c:
+        r = c.post("/v1/sources/docs/sync")
+        assert r.status_code == 503
+        assert "openrag[pdf]" in r.json()["detail"]

@@ -38,6 +38,7 @@ from openrag.generation.errors import (
 )
 from openrag.generation.factory import build_llm
 from openrag.indexing.factory import build_index
+from openrag.parsers.pdf import PdfParserUnavailable
 from openrag.retrieval import HybridRetriever
 from openrag.worker.pipeline import SyncResult, ingest, source_settings
 
@@ -193,6 +194,8 @@ def create_app(config: OpenRAGConfig | None = None, llm: LLM | None = None) -> F
             raise HTTPException(501, str(exc)) from exc
         except SourceUnavailable as exc:  # spec 004: say what to fix; state stays as it was
             raise HTTPException(409, str(exc)) from None
+        except PdfParserUnavailable as exc:  # spec 011: the install hint reaches the caller
+            raise HTTPException(503, str(exc)) from None
         except SyncInProgress as exc:  # 423, not 409: callers can tell it from the above
             raise HTTPException(423, f"A sync of source '{name}' is already in progress") from exc
         except SyncInterrupted as exc:

@@ -762,3 +762,113 @@ async def test_locked_folder_is_not_treated_as_deleted(tmp_path: Path) -> None:
         assert "docs:secret/inside.md" in await stores[0].document_ids(prefix="docs:")
     finally:
         locked.chmod(0o755)
+
+
+# --- Spec 011 (#9, first slice): PDFs through the sync contract (ADR 0015) -----------------
+
+
+def _pdf_source(folder: Path, include: list[str] | None = None):  # type: ignore[no-untyped-def]
+    options: dict[str, object] = {"path": str(folder)}
+    if include is not None:
+        options["include"] = include
+    return build_connector(
+        SourceConfig(
+            type=SourceType.FILES,
+            name="docs",
+            options=options,
+            access=AccessConfig(public=True),  # type: ignore[arg-type]
+        )
+    )
+
+
+async def test_pdf_in_a_files_source_is_indexed_as_text(tmp_path: Path) -> None:
+    from conftest import make_pdf
+
+    (tmp_path / "doc.pdf").write_bytes(make_pdf(["PDF retry policy exponential backoff"]))
+    (tmp_path / "notes.md").write_text("markdown notes")
+    conn = _pdf_source(tmp_path, include=["**/*.pdf", "**/*.md"])
+    docs = [d async for d in conn.fetch()]
+    by_title = {d.title: d for d in docs}
+    assert set(by_title) == {"doc.pdf", "notes.md"}
+    pdf = by_title["doc.pdf"]
+    assert "PDF retry policy exponential backoff" in pdf.content
+    assert pdf.mime_type == "application/pdf"
+
+
+async def test_pdf_with_no_text_is_not_indexed(tmp_path: Path) -> None:
+    from conftest import make_pdf
+
+    from openrag.indexing import InMemoryKeywordStore
+    from openrag.worker.pipeline import ingest
+
+    (tmp_path / "scan.pdf").write_bytes(make_pdf([""]))
+    (tmp_path / "notes.md").write_text("kept markdown")
+    conn = _pdf_source(tmp_path, include=["**/*.pdf", "**/*.md"])
+    result = await ingest(conn, TextChunker(), [InMemoryKeywordStore()])  # type: ignore[list-item]
+    assert result.documents == 1
+    assert [d.title for d in [dd async for dd in conn.read(["scan.pdf", "notes.md"])]] == [
+        "notes.md"
+    ]
+
+
+async def test_a_pdf_without_the_pdf_extra_fails_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #41, item 2: the extra is checked at listing time, before a.md is written."""
+    import sys
+
+    from conftest import make_pdf
+
+    from openrag.indexing import InMemoryKeywordStore
+    from openrag.parsers.pdf import PdfParserUnavailable
+    from openrag.worker.pipeline import ingest
+
+    (tmp_path / "a.md").write_text("markdown text")
+    (tmp_path / "b.pdf").write_bytes(make_pdf(["needs the extra"]))
+    for name in [m for m in sys.modules if m == "pypdf" or m.startswith("pypdf.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "pypdf", None)
+    monkeypatch.setattr(
+        "openrag.connectors.files.FilesConnector._pdf_available", staticmethod(lambda: False)
+    )
+    store = InMemoryKeywordStore()
+    conn = _pdf_source(tmp_path, include=["**/*.pdf", "**/*.md"])
+    with pytest.raises(PdfParserUnavailable, match="openrag\\[pdf\\]"):
+        await ingest(conn, TextChunker(), [store])  # type: ignore[list-item]
+    assert await store.document_ids(prefix="docs:") == set()  # nothing was written
+
+
+async def test_pdf_that_became_a_scan_loses_its_old_chunks_when_access_narrows(
+    tmp_path: Path,
+) -> None:
+    """Review of #41, item 1: a skipped PDF must not keep old text under an old ACL."""
+    from conftest import make_pdf
+
+    from openrag.core.models import Principal
+    from openrag.indexing import InMemoryKeywordStore
+    from openrag.worker.pipeline import ingest
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    pdf = folder / "policy.pdf"
+    pdf.write_bytes(make_pdf(["lunch menu public text"]))
+    stores = [InMemoryKeywordStore()]  # type: ignore[list-item]
+    public = _pdf_source(folder, include=["**/*.pdf"])
+    first = await ingest(public, TextChunker(), stores)
+    assert first.documents == 1
+    assert any(
+        "lunch menu" in h.chunk.content
+        for h in await stores[0].search("lunch menu", Principal(user_id="bob"), 10)  # type: ignore[union-attr]
+    )
+
+    pdf.write_bytes(make_pdf([""]))  # now a scan
+    restricted = build_connector(
+        SourceConfig(
+            type=SourceType.FILES,
+            name="docs",
+            options={"path": str(folder), "include": ["**/*.pdf"]},
+            access=AccessConfig(groups={"hr"}),
+        )
+    )
+    await ingest(restricted, TextChunker(), stores, since=public.cursor())
+    assert await stores[0].search("lunch menu", Principal(user_id="bob"), 10) == []
